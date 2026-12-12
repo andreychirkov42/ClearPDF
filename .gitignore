@@ -1,0 +1,15 @@
+node_modules/
+dist/
+dist-electron/
+coverage/
+test-results/
+playwright-report/
+work/
+.env
+.env.*
+!.env.example
+vendor/pdfium/
+*.log
+release/
+*.pdf
+*.dmp

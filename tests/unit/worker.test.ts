@@ -1,0 +1,105 @@
+import { EventEmitter } from "node:events";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  open: vi.fn(),
+  render: vi.fn(),
+  textObjects: vi.fn(),
+  saveEdit: vi.fn(),
+  snapshot: vi.fn(),
+  restore: vi.fn(),
+  apply: vi.fn(),
+  dispose: vi.fn(),
+}));
+vi.mock("../../electron/pdf/document", () => ({
+  PdfDocument: class {
+    open = mocks.open;
+    render = mocks.render;
+    textObjects = mocks.textObjects;
+    saveEdit = mocks.saveEdit;
+    snapshot = mocks.snapshot;
+    restore = mocks.restore;
+    apply = mocks.apply;
+    dispose = mocks.dispose;
+  },
+}));
+
+describe("PDFium worker dispatch", () => {
+  const originalArgv = [...process.argv];
+  const originalPort = Object.getOwnPropertyDescriptor(process, "parentPort");
+  const originalExitListeners = process.listeners("exit");
+  afterEach(() => {
+    process.argv = originalArgv;
+    if (originalPort) Object.defineProperty(process, "parentPort", originalPort);
+    else Reflect.deleteProperty(process, "parentPort");
+    for (const listener of process.listeners("exit")) {
+      if (!originalExitListeners.includes(listener)) process.removeListener("exit", listener);
+    }
+    vi.resetModules();
+  });
+
+  it("opens and renders documents and returns operation failures", async () => {
+    const port = Object.assign(new EventEmitter(), { postMessage: vi.fn() });
+    Object.defineProperty(process, "parentPort", { value: port, configurable: true });
+    process.argv = ["node", "worker", "pdfium.dll"];
+    await import("../../electron/pdf/worker");
+    mocks.open.mockReturnValueOnce({ id: "document" });
+    port.emit("message", { data: { id: 1, command: { type: "open", path: "test.pdf" } } });
+    expect(port.postMessage).toHaveBeenLastCalledWith({ id: 1, result: { ok: true, value: { id: "document" } } });
+    mocks.render.mockReturnValueOnce({ width: 300 });
+    port.emit("message", { data: { id: 2, command: { type: "render", documentId: "document", pageIndex: 0, width: 300 } } });
+    expect(mocks.render).toHaveBeenCalledWith("document", 0, 300);
+    port.emit("message", { data: { id: 4, command: { type: "text", documentId: "document", pageIndex: 1 } } });
+    expect(mocks.textObjects).toHaveBeenCalledWith("document", 1);
+    const edit = { documentId: "document", pageIndex: 1, index: 3, text: "New" };
+    port.emit("message", { data: { id: 5, command: { type: "save", edit, path: "copy.pdf" } } });
+    expect(mocks.saveEdit).toHaveBeenCalledWith(edit, "copy.pdf");
+    mocks.open.mockImplementationOnce(() => { throw new Error("Некорректный PDF"); });
+    port.emit("message", { data: { id: 3, command: { type: "open", path: "broken.pdf" } } });
+    expect(port.postMessage).toHaveBeenLastCalledWith({ id: 3, result: { ok: false, error: "Некорректный PDF" } });
+    for (const listener of process.listeners("exit")) {
+      if (!originalExitListeners.includes(listener)) listener(0);
+    }
+    expect(mocks.dispose).toHaveBeenCalledOnce();
+  });
+
+  it("sends a private snapshot with a successful asynchronous change and restores before rendering", async () => {
+    const port = Object.assign(new EventEmitter(), { postMessage: vi.fn() });
+    Object.defineProperty(process, "parentPort", { value: port, configurable: true });
+    process.argv = ["node", "worker", "pdfium.dll"];
+    await import("../../electron/pdf/worker");
+    const info = { id: "updated" };
+    const snapshot = { info, bytes: new Uint8Array([1]), isDirty: true };
+    mocks.apply.mockResolvedValueOnce(info);
+    mocks.snapshot.mockReturnValueOnce(snapshot);
+    port.emit("message", { data: { id: 8, command: { type: "apply", edit: {} } } });
+    await vi.waitFor(() => expect(port.postMessage).toHaveBeenLastCalledWith({
+      id: 8, result: { ok: true, value: info }, snapshot,
+    }));
+    port.emit("message", { data: { id: 9, snapshot, command: {
+      type: "render", documentId: "updated", pageIndex: 0, width: 300,
+    } } });
+    expect(mocks.restore).toHaveBeenCalledWith(snapshot);
+    expect(mocks.restore.mock.invocationCallOrder.at(-1)).toBeLessThan(mocks.render.mock.invocationCallOrder.at(-1)!);
+  });
+
+  it("ignores a queued recovery if another document has already opened", async () => {
+    const port = Object.assign(new EventEmitter(), { postMessage: vi.fn() });
+    Object.defineProperty(process, "parentPort", { value: port, configurable: true });
+    process.argv = ["node", "worker", "pdfium.dll"];
+    await import("../../electron/pdf/worker");
+    mocks.restore.mockClear();
+    mocks.open.mockReturnValueOnce({ id: "new" });
+    port.emit("message", { data: { id: 1, command: { type: "open", path: "new.pdf" } } });
+    const snapshot = { info: { id: "old" }, bytes: new Uint8Array([1]), isDirty: true };
+    port.emit("message", { data: { id: 2, snapshot, command: {
+      type: "render", documentId: "old", pageIndex: 0, width: 300,
+    } } });
+    expect(mocks.restore).not.toHaveBeenCalled();
+  });
+
+  it("requires a parent port and a library path", async () => {
+    Object.defineProperty(process, "parentPort", { value: undefined, configurable: true });
+    await expect(import("../../electron/pdf/worker")).rejects.toThrow("Не заданы параметры");
+  });
+});

@@ -1,0 +1,41 @@
+{
+  "name": "clearpdf",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Локальный PDF-редактор для Windows",
+  "main": "dist-electron/electron/main.js",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "npm run typecheck && vite build",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "start": "npm run build && npm run build:electron && electron .",
+    "test": "vitest run",
+    "test:coverage": "vitest run --coverage",
+    "test:e2e": "npm run build && npm run build:electron && playwright test",
+    "package:win": "npm run build && npm run build:electron && node scripts/package.mjs",
+    "setup:pdfium": "node scripts/setup-pdfium.mjs"
+  },
+  "dependencies": {
+    "dejavu-fonts-ttf": "2.37.3",
+    "image-size": "2.3.0",
+    "koffi": "3.5.0",
+    "lucide-react": "1.91.0",
+    "pdf-lib": "1.17.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@fontsource/inter": "5.3.1",
+    "@playwright/test": "1.66.0",
+    "@types/node": "26.6.12",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "@vitest/coverage-v8": "5.1.2",
+    "electron": "45.7.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.2",
+    "vitest": "5.1.2"
+  }
+}

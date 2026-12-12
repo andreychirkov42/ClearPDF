@@ -1,0 +1,333 @@
+import { findOnPage } from "./find.js";
+import { randomUUID } from "node:crypto";
+import { basename } from "node:path";
+import { isTextEdit, type EditRequest, type SessionInfo, type TextEdit, type DocumentInfo, type PageFrame } from "../../shared/contracts.js";
+import { loadPdfium, type PdfiumApi } from "./bindings.js";
+import { openSource, memorySource, type PdfSource } from "./read-file.js";
+
+import { listText, replaceText, withPage } from "./text.js";
+import { publishCopy, serialize } from "./save.js";
+
+import { listNotes, listImages, applyObjectEdit } from "./objects.js";
+import { editPages } from "./pages.js";
+import type { DocumentSnapshot } from "./protocol.js";
+
+const HISTORY_LIMIT = 20;
+const HISTORY_BYTES = 192 * 1024 * 1024;
+const MAX_RENDER_WIDTH = 4096;
+const MAX_RENDER_PIXELS = 16 * 1024 * 1024;
+const PIXEL_BYTES = 4;
+const BITMAP_BGRA = 4;
+const RENDER_ANNOTATIONS_RGBA = 0x01 | 0x10;
+const WHITE = 0xffffffff;
+let isRuntimeActive = false;
+
+interface OpenDocument {
+  readonly bytes?: Buffer;
+  readonly handle: unknown;
+  readonly source: PdfSource;
+  readonly info: DocumentInfo;
+}
+
+export class PdfDocument {
+  private readonly api: PdfiumApi;
+  private current: OpenDocument | null = null;
+  private past: OpenDocument[] = [];
+  private future: OpenDocument[] = [];
+  private savedId = "";
+  private isDisposed = false;
+
+  constructor(libraryPath: string) {
+    if (isRuntimeActive) throw new Error("PDFium уже запущен в этом процессе.");
+    this.api = loadPdfium(libraryPath);
+    this.api.initialize();
+    isRuntimeActive = true;
+  }
+
+  open(filePath: string): SessionInfo {
+    this.assertActive();
+    const source = openSource(filePath);
+    const handle = source.load(this.api);
+    if (!handle) {
+      const code = this.api.getLastError();
+      source.release();
+      throw new Error(code === 4
+        ? "Документ защищён паролем. Ввод пароля пока разрабатывается."
+        : "PDFium не смог открыть документ. Проверьте, что файл является исправным PDF.");
+    }
+    try {
+      const pageCount = this.api.getPageCount(handle);
+      source.check();
+      if (pageCount <= 0) throw new Error("В документе отсутствуют доступные страницы.");
+      const info = { id: randomUUID(), name: basename(filePath), pageCount, fileSize: source.size };
+      this.closeCurrent();
+      this.current = { handle, source, info };
+      this.savedId = info.id;
+      return this.describe(this.current);
+    } catch (error) {
+      this.api.closeDocument(handle);
+      source.release();
+      throw error;
+    }
+  }
+
+  snapshot(): DocumentSnapshot | undefined {
+    const doc = this.current;
+    if (!doc?.bytes) return undefined;
+    return { info: doc.info, bytes: doc.bytes, isDirty: doc.info.id !== this.savedId };
+  }
+
+  restore(snapshot: DocumentSnapshot): SessionInfo {
+    this.assertActive();
+    const next = this.loadSnapshot(snapshot.info, snapshot.bytes);
+    this.closeCurrent();
+    this.savedId = snapshot.isDirty ? "" : next.info.id;
+    this.current = next;
+    return this.describe(next);
+  }
+
+  private loadSnapshot(info: DocumentInfo, bytes: Uint8Array) {
+    if (!bytes.byteLength || bytes.byteLength !== info.fileSize || !info.id || info.pageCount < 1) {
+      throw new Error("Повреждена резервная версия документа.");
+    }
+    const restored = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const source = memorySource(restored);
+    const handle = source.load(this.api);
+    if (!handle) throw new Error("Не удалось восстановить документ.");
+    try {
+      if (this.api.getPageCount(handle) !== info.pageCount) {
+        throw new Error("Количество страниц в резервной версии изменилось.");
+      }
+      return { handle, source, info, bytes: restored };
+    } catch (error) {
+      this.api.closeDocument(handle);
+      throw error;
+    }
+  }
+
+  private freezeSource(doc: OpenDocument) {
+    if (doc.bytes) return { ...doc, bytes: doc.bytes };
+    const frozen = this.loadSnapshot(doc.info, doc.source.readAll());
+    this.release(doc);
+    return frozen;
+  }
+
+  private requirePage(documentId: string, pageIndex: number) {
+    this.assertActive();
+    const document = this.current;
+    if (!document || document.info.id !== documentId) {
+      throw new Error("Документ уже закрыт или заменён другим.");
+    }
+    if (!Number.isInteger(pageIndex) || pageIndex < 0 || pageIndex >= document.info.pageCount) {
+      throw new Error("Страница отсутствует в документе.");
+    }
+    document.source.check();
+    return document;
+  }
+
+  private editableDocument(id: string, pageIndex: number) {
+    const document = this.requirePage(id, pageIndex);
+    if (this.api.signatureCount(document.handle) !== 0 || this.api.securityRevision(document.handle) !== -1) {
+      throw new Error("Для подписанных и защищённых PDF доступен только просмотр.");
+    }
+    return document;
+  }
+
+  textObjects(id: string, pageIndex: number) {
+    const document = this.requirePage(id, pageIndex);
+    const items = withPage(this.api, document.handle, pageIndex, page => listText(this.api, page));
+    document.source.check();
+    return items;
+  }
+
+  private describe(doc: OpenDocument): SessionInfo {
+    return { ...doc.info, canUndo: !!this.past.length, canRedo: !!this.future.length,
+      isDirty: doc.info.id !== this.savedId,
+      isReadOnly: this.api.signatureCount(doc.handle) !== 0 || this.api.securityRevision(doc.handle) !== -1 };
+  }
+
+  find(id: string, index: number, query: string, start: number) {
+    const doc = this.requirePage(id, index);
+    const hit = withPage(this.api, doc.handle, index, page => findOnPage(this.api, page, query, start));
+    doc.source.check();
+    return hit;
+  }
+
+  notes(id: string, pageIndex: number) {
+    const doc = this.requirePage(id, pageIndex);
+    const notes = withPage(this.api, doc.handle, pageIndex, page => listNotes(this.api, page));
+    doc.source.check();
+    return notes;
+  }
+
+  images(id: string, pageIndex: number) {
+    const doc = this.editableDocument(id, pageIndex);
+    const images = withPage(this.api, doc.handle, pageIndex, page => listImages(this.api, page));
+    doc.source.check();
+    return images;
+  }
+
+  history(id: string, direction: "undo" | "redo") {
+    const doc = this.requirePage(id, 0);
+    const isUndo = direction === "undo";
+    const [next, ...rest] = isUndo ? this.past : this.future;
+    if (!next) throw new Error("История изменений пуста.");
+    next.source.check();
+    const needsOriginal = !next.bytes && next.info.id !== this.savedId;
+    const restored = needsOriginal ? this.freezeSource(next) : next;
+    this.past = isUndo ? rest : [doc, ...this.past];
+    this.future = isUndo ? [doc, ...this.future] : rest;
+    this.current = restored;
+    return this.describe(restored);
+  }
+
+  saveCopy(id: string, path: string) {
+    const doc = this.freezeSource(this.editableDocument(id, 0));
+    this.current = doc;
+    publishCopy(path, doc.bytes);
+    this.current = { ...doc, info: { ...doc.info, name: basename(path) } };
+    this.savedId = id;
+    return this.describe(this.current);
+  }
+
+  saveEdit(edit: TextEdit, path: string) {
+    if (!isTextEdit(edit)) throw new Error("Введите одну непустую строку текста.");
+    const original = this.editableDocument(edit.documentId, edit.pageIndex);
+    const result = this.modify(original.source, { ...edit, change: { ...edit, kind: "text" } });
+    return this.commit(original, result.bytes, edit.pageIndex, result.expected, path);
+  }
+
+  async apply(edit: EditRequest) {
+    const { documentId, pageIndex, change } = edit;
+    const original = this.editableDocument(documentId, pageIndex);
+    if (change.kind === "pages") {
+      const input = original.bytes ?? original.source.readAll();
+      const bytes = await editPages(input, change);
+      this.requirePage(documentId, pageIndex);
+      return this.commit(original, bytes, pageIndex);
+    }
+    const { expected, bytes } = this.modify(original.source, edit);
+    return this.commit(original, bytes, pageIndex, expected);
+  }
+
+  private modify(source: PdfSource, { change, pageIndex, documentId }: EditRequest) {
+    const working = source.load(this.api);
+    if (!working) throw new Error("Не удалось создать рабочую копию.");
+    try {
+      const expected = withPage(this.api, working, pageIndex, page => {
+        if (change.kind === "text") {
+          const edit = { ...change, pageIndex, documentId };
+          if (!isTextEdit(edit)) throw new Error("Введите одну непустую строку текста.");
+          return replaceText(this.api, page, edit, working);
+        }
+        if (change.kind !== "pages") applyObjectEdit(this.api, page, change, working);
+        return undefined;
+      });
+      return { expected, bytes: serialize(this.api, working) };
+    } finally {
+      this.api.closeDocument(working);
+    }
+  }
+
+  private commit(original: OpenDocument, bytes: Buffer, pageIndex: number, expected?: readonly string[], path?: string) {
+    const source = memorySource(bytes);
+    const handle = source.load(this.api);
+    if (!handle) throw new Error("Не удалось прочитать изменённый документ.");
+    try {
+      const pageCount = this.api.getPageCount(handle);
+      if (pageCount <= 0) throw new Error("В документе отсутствуют доступные страницы.");
+      if (expected) {
+        const actual = withPage(this.api, handle, pageIndex, page => listText(this.api, page));
+        if (pageCount !== original.info.pageCount || actual.length !== expected.length ||
+            actual.some((item, index) => item.text !== expected[index])) {
+          throw new Error("Шрифт или структура страницы не позволяют сохранить текст без искажений.");
+        }
+      }
+      const name = path ? basename(path) : original.info.name;
+      const info = { id: randomUUID(), name, fileSize: bytes.length, pageCount };
+      original.source.check();
+      if (path) {
+        publishCopy(path, bytes);
+        this.savedId = info.id;
+      }
+      this.pushHistory(original);
+      this.current = { handle, source, info, bytes };
+      return this.describe(this.current);
+    } catch (error) {
+      this.api.closeDocument(handle);
+      throw error;
+    }
+  }
+
+  private pushHistory(original: OpenDocument) {
+    this.future.forEach(doc => this.release(doc));
+    this.future = [];
+    let size = original.info.fileSize;
+    let keep = 0;
+    for (const entry of this.past) {
+      size += entry.info.fileSize;
+      if (size > HISTORY_BYTES || keep + 1 >= HISTORY_LIMIT) break;
+      keep++;
+    }
+    this.past.slice(keep).forEach(doc => this.release(doc));
+    this.past = [original, ...this.past.slice(0, keep)];
+  }
+
+  render(documentId: string, pageIndex: number, width: number): PageFrame {
+    const document = this.requirePage(documentId, pageIndex);
+    if (!Number.isInteger(width) || width < 1 || width > MAX_RENDER_WIDTH) {
+      throw new Error("Размер страницы для отображения выходит за допустимые пределы.");
+    }
+    const frame = withPage(this.api, document.handle, pageIndex,
+      page => this.renderLoadedPage(page, documentId, pageIndex, width));
+    document.source.check();
+    return frame;
+  }
+
+  private renderLoadedPage(page: unknown, documentId: string, pageIndex: number, width: number): PageFrame {
+    const started = performance.now();
+    const pageWidth = this.api.getPageWidth(page);
+    const pageHeight = this.api.getPageHeight(page);
+    const height = Math.round(width * pageHeight / pageWidth);
+    if (!Number.isFinite(height) || height < 1 || width * height > MAX_RENDER_PIXELS) {
+      throw new Error("Страница слишком велика для выбранного масштаба.");
+    }
+    const pixels = Buffer.alloc(width * height * PIXEL_BYTES);
+    const bitmap = this.api.createBitmap(width, height, BITMAP_BGRA, pixels, width * PIXEL_BYTES);
+    if (!bitmap) throw new Error("Недостаточно памяти для отображения страницы.");
+    try {
+      if (!this.api.fillBitmap(bitmap, 0, 0, width, height, WHITE)) {
+        throw new Error("Не удалось подготовить изображение страницы.");
+      }
+      this.api.renderBitmap(bitmap, page, 0, 0, width, height, 0, RENDER_ANNOTATIONS_RGBA);
+      return { documentId, pageIndex, width, height, pixels, renderMs: performance.now() - started };
+    } finally {
+      this.api.destroyBitmap(bitmap);
+    }
+  }
+
+  private release(doc: OpenDocument) {
+    this.api.closeDocument(doc.handle);
+    doc.source.release();
+  }
+
+  private closeCurrent() {
+    if (this.current) this.release(this.current);
+    [...this.past, ...this.future].forEach(doc => this.release(doc));
+    this.past = [];
+    this.future = [];
+    this.current = null;
+  }
+
+  dispose(): void {
+    if (this.isDisposed) return;
+    this.closeCurrent();
+    this.api.destroy();
+    isRuntimeActive = false;
+    this.isDisposed = true;
+  }
+
+  private assertActive(): void {
+    if (this.isDisposed) throw new Error("Процесс обработки документа завершён.");
+  }
+}

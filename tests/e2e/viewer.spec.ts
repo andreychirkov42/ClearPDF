@@ -1,0 +1,250 @@
+import { createImagePdf } from "../fixtures/images";
+import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createTestPdf } from "../fixtures/document";
+
+let app: ElectronApplication;
+let page: Page;
+let directory: string;
+let filePath: string;
+
+async function selectFile(path: string | null): Promise<void> {
+  await app.evaluate(({ dialog }, selected) => {
+    dialog.showOpenDialog = async () => ({
+      canceled: selected === null,
+      filePaths: selected === null ? [] : [selected],
+    });
+  }, path);
+  await page.getByRole("button", { name: "Открыть PDF", exact: true }).click();
+}
+
+test.beforeEach(async () => {
+  directory = mkdtempSync(join(tmpdir(), "clearpdf-e2e-"));
+  filePath = join(directory, "Договор.pdf");
+  writeFileSync(filePath, createTestPdf());
+  app = await electron.launch({
+    args: [".", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"],
+    env: { ...process.env, CLEARPDF_TEST_MODE: "1" },
+  });
+  page = await app.firstWindow();
+  await expect(page.getByRole("heading", { name: "Откройте документ" })).toBeVisible();
+});
+
+test.afterEach(async () => {
+  await app?.close();
+  rmSync(directory, { recursive: true, force: true });
+});
+
+test("opens PDFium pages, navigates and zooms through the normal controls", async () => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await selectFile(filePath);
+  await expect(page.locator("canvas")).toHaveAttribute("aria-label", "Страница 1");
+  await expect(page.getByRole("status")).toHaveCount(0);
+  await expect(page.getByText("1 / 2", { exact: true })).toBeVisible();
+  const pixels = await page.locator("canvas").evaluate((element: HTMLCanvasElement) => {
+    const data = element.getContext("2d")!.getImageData(0, 0, element.width, element.height).data;
+    return [...data].some((value, index) => index % 4 !== 3 && value < 100);
+  });
+  expect(pixels).toBe(true);
+  await page.getByRole("button", { name: "Следующая страница" }).click();
+  await expect(page.locator("canvas")).toHaveAttribute("aria-label", "Страница 2");
+  await expect(page.getByRole("status")).toHaveCount(0);
+  const dimensions = await page.locator("canvas").evaluate((element: HTMLCanvasElement) => [element.width, element.height]);
+  expect(dimensions[1]).toBeGreaterThan(dimensions[0]);
+  await page.getByRole("button", { name: "Увеличить масштаб" }).click();
+  await expect(page.getByText("125%", { exact: true })).toBeVisible();
+  await expect(page.getByRole("status")).toHaveCount(0);
+  await expect.poll(() =>
+    page.locator("canvas").evaluate((element: HTMLCanvasElement) => element.width),
+  ).toBeGreaterThan(dimensions[0]);
+  await page.screenshot({ path: "work/viewer.png" });
+  expect(errors).toEqual([]);
+});
+
+test("keeps the existing PDF after dialog cancellation and invalid input", async () => {
+  await selectFile(filePath);
+  await expect(page.locator("canvas")).toBeVisible();
+  await expect(page.getByRole("status")).toHaveCount(0);
+  await selectFile(null);
+  await expect(page.locator("canvas")).toHaveAttribute("aria-label", "Страница 1");
+  const brokenPath = join(directory, "Повреждённый.pdf");
+  writeFileSync(brokenPath, "broken");
+  await selectFile(brokenPath);
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.getByRole("button", { name: "Следующая страница" }).click();
+  await expect(page.locator("canvas")).toHaveAttribute("aria-label", "Страница 2");
+});
+
+test("rejects malformed IPC render requests without exposing Node to the page", async () => {
+  const result = await page.evaluate(async () => ({
+    hasNode: typeof (window as unknown as { require?: unknown }).require !== "undefined",
+    result: await window.clearPdf!.renderPage("invalid", -1, 100_000),
+  }));
+  expect(result.hasNode).toBe(false);
+  expect(result.result.ok).toBe(false);
+});
+
+test("reopens a document after the PDFium worker crashes", async () => {
+  await selectFile(filePath);
+  await expect(page.locator("canvas")).toBeVisible();
+  await expect(page.getByRole("status")).toHaveCount(0);
+  await app.evaluate(({ app }) => {
+    const worker = app.getAppMetrics().find((metric) => metric.name === "ClearPDF PDFium");
+    if (!worker) throw new Error("PDFium worker not found");
+    process.kill(worker.pid);
+  });
+  await selectFile(filePath);
+  await expect(page.locator("canvas")).toHaveAttribute("aria-label", "Страница 1");
+  await page.getByRole("button", { name: "Следующая страница" }).click();
+  await expect(page.locator("canvas")).toHaveAttribute("aria-label", "Страница 2");
+});
+
+test("does not display the previous page when a new page cannot be rendered", async () => {
+  await selectFile(filePath);
+  await expect(page.locator("canvas")).toHaveAttribute("aria-label", "Страница 1");
+  await expect(page.getByRole("status")).toHaveCount(0);
+  await app.evaluate(({ app }) => {
+    const worker = app.getAppMetrics().find((metric) => metric.name === "ClearPDF PDFium");
+    if (!worker) throw new Error("PDFium worker not found");
+    process.kill(worker.pid);
+  });
+  await page.getByRole("button", { name: "Следующая страница" }).click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.locator("canvas")).toHaveCount(0);
+});
+
+test("edits a selected text object and opens the saved copy", async () => {
+  const target = join(directory, "Договор 2026.pdf");
+  await selectFile(filePath);
+  await expect(page.locator("canvas")).toBeVisible();
+  await page.getByRole("button", { name: "Изменить текст" }).click();
+  const toggle = page.getByRole("button", { name: "Завершить правку" });
+  expect(await toggle.evaluate(button => button.scrollWidth <= button.clientWidth &&
+    button.scrollHeight <= button.clientHeight)).toBe(true);
+  await page.getByRole("button", { name: "ClearPDF native test" }).click();
+  const field = page.getByRole("textbox", { name: "Текст фрагмента" });
+  await field.fill("Invoice 2026");
+  await app.evaluate(({ dialog }) => {
+    dialog.showSaveDialog = async () => ({ canceled: true, filePath: "" });
+  });
+  const save = page.getByRole("button", { name: "Сохранить копию" });
+  await save.click();
+  await expect(field).toHaveValue("Invoice 2026");
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: path });
+  }, target);
+  await save.click();
+  await expect(page.locator(".document-title")).toHaveText("Договор 2026.pdf");
+  await expect(page.locator("canvas")).toBeVisible();
+  await selectFile(target);
+  await page.getByRole("button", { name: "Изменить текст" }).click();
+  await expect(page.getByRole("button", { name: "Invoice 2026" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "ClearPDF native test" })).toHaveCount(0);
+});
+
+function button(name: string) {
+  return page.getByRole("button", { name, exact: true });
+}
+
+async function setupSave() {
+  const target = join(directory, "Правки.pdf");
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: path });
+    dialog.showMessageBoxSync = () => 1;
+  }, target);
+  return target;
+}
+
+test("applies multiple changes and preserves a Cyrillic note and text in the exported PDF", async () => {
+  test.slow();
+  const target = await setupSave();
+  await selectFile(filePath);
+  await button("Изменить текст").click();
+  await button("ClearPDF native test").click();
+  await page.getByLabel("Текст фрагмента").fill("Москва");
+  await page.getByLabel(/DejaVu Sans/).check();
+  await button("Применить").click();
+  await button("Отменить").click();
+  await button("Повторить").click();
+  await button("Заметка").click();
+  await page.locator(".draw-layer").click({ position: { x: 80, y: 80 } });
+  await page.getByLabel("Текст заметки").fill("Сверить номер");
+  await button("Добавить").click();
+  await button("Маркер").click();
+  const bounds = await page.locator(".draw-layer").boundingBox();
+  await page.mouse.move(bounds!.x + 50, bounds!.y + 140);
+  await page.mouse.down();
+  await page.mouse.move(bounds!.x + 150, bounds!.y + 165);
+  await page.mouse.up();
+  await expect(page.locator(".draw-layer")).toHaveCount(0);
+  await button("Повернуть вправо").click();
+  await button("Сохранить PDF").click();
+  await expect(page.locator(".document-title")).toHaveText("Правки.pdf");
+  await selectFile(target);
+  await expect(button("Сверить номер")).toBeAttached();
+  await button("Изменить текст").click();
+  await expect(button("Москва")).toBeVisible();
+});
+
+test("replaces a selected image and appends a second document", async () => {
+  const target = await setupSave();
+  const imagePath = join(directory, "Изображения.pdf");
+  writeFileSync(imagePath, createImagePdf());
+  await selectFile(imagePath);
+  await button("Изображения").click();
+  await button("Изображение 1").click();
+  const png = join(directory, "Голубой.png");
+  const pixels = await app.evaluate(({ dialog, nativeImage }, path) => {
+    const data = nativeImage.createFromBitmap(Buffer.from([255, 0, 0, 255]), { width: 1, height: 1 });
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+    return [...data.toPNG()];
+  }, png);
+  writeFileSync(png, Buffer.from(pixels));
+  await button("Заменить").click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await app.evaluate(({ dialog }, path) => {
+    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [path] });
+  }, filePath);
+  await button("Добавить PDF").click();
+  await expect(page.getByText("1 / 4", { exact: true })).toBeVisible();
+  await button("Сохранить PDF").click();
+  await expect(page.locator(".document-title")).toHaveText("Правки.pdf");
+  await selectFile(target);
+  await expect(page.locator("canvas")).toBeVisible();
+  const colors = await page.locator("canvas").evaluate((element: HTMLCanvasElement) => {
+    const pixel = (x: number) => [...element.getContext("2d")!.getImageData(x * element.width, 0.3 * element.height, 1, 1).data];
+    return [pixel(0.2), pixel(0.7)];
+  });
+  expect(colors).toEqual([[0, 0, 255, 255], [255, 0, 0, 255]]);
+});
+
+test("recovers applied edits when PDFium exits and finds the edited text", async () => {
+  const target = await setupSave();
+  await selectFile(filePath);
+  await button("Изменить текст").click();
+  await button("ClearPDF native test").click();
+  await page.getByLabel("Текст фрагмента").fill("Revised");
+  await button("Применить").click();
+  await expect(button("Отменить")).toBeEnabled();
+  const pid = await app.evaluate(({ app }) => {
+    const worker = app.getAppMetrics().find(metric => metric.name === "ClearPDF PDFium")!;
+    process.kill(worker.pid);
+    return worker.pid;
+  });
+  await expect.poll(() => app.evaluate(({ app }, id) => app.getAppMetrics().some(m => m.pid === id), pid)).toBe(false);
+  await expect(button("Отменить")).toBeDisabled();
+  await button("Следующая страница").click();
+  await expect(page.locator("canvas")).toHaveAttribute("aria-label", "Страница 2");
+  await button("Сохранить PDF").click();
+  await expect(page.locator(".document-title")).toHaveText("Правки.pdf");
+  await selectFile(target);
+  await button("Следующая страница").click();
+  await button("Поиск").click();
+  await page.getByLabel("Найти в документе").fill("revised");
+  await button("Далее").click();
+  await expect(page.locator(".match")).toBeVisible();
+  await expect(page.locator("canvas")).toHaveAttribute("aria-label", "Страница 1");
+});

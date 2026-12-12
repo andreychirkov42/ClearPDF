@@ -1,0 +1,57 @@
+import { PdfDocument } from "./document.js";
+import type { WorkerCommand, WorkerRequest, WorkerResponse } from "./protocol.js";
+
+import { PageError } from "./pages.js";
+
+const port = process.parentPort;
+const libraryPath = process.argv[2];
+if (!port || !libraryPath) throw new Error("Не заданы параметры процесса PDFium.");
+
+const document = new PdfDocument(libraryPath);
+
+function execute(command: WorkerCommand) {
+  switch (command.type) {
+    case "apply": return document.apply(command.edit);
+    case "history": return document.history(command.documentId, command.direction);
+    case "export": return document.saveCopy(command.documentId, command.path);
+    case "find": return document.find(command.documentId, command.pageIndex, command.query, command.start);
+    case "notes": return document.notes(command.documentId, command.pageIndex);
+    case "images": return document.images(command.documentId, command.pageIndex);
+    case "open": return document.open(command.path);
+    case "save": return document.saveEdit(command.edit, command.path);
+    case "text": return document.textObjects(command.documentId, command.pageIndex);
+    case "render": return document.render(command.documentId, command.pageIndex, command.width);
+  }
+}
+
+let isBusy = false;
+let hasOpenedDocument = false;
+port.on("message", ({ data }: { data: WorkerRequest }) => {
+  const success = (value: unknown) => {
+    if (data.command.type === "open") hasOpenedDocument = true;
+    const isChange = ["apply", "history", "export", "save"].includes(data.command.type);
+    const backup = isChange ? { snapshot: document.snapshot() } : {};
+    port.postMessage({ id: data.id, result: { ok: true, value }, ...backup } satisfies WorkerResponse);
+  };
+  const failure = (error: unknown) => {
+    process.stderr.write(`PDFium operation failed: ${String(error)}\n`);
+    const message = error instanceof Error && !("code" in error) &&
+      (error.constructor === Error || error instanceof PageError) ? error.message : "Не удалось обработать PDF.";
+    port.postMessage({ id: data.id, result: { ok: false, error: message } } satisfies WorkerResponse);
+  };
+  try {
+    if (isBusy) throw new Error("Дождитесь окончания обработки документа.");
+    if (data.snapshot && !hasOpenedDocument) {
+      document.restore(data.snapshot);
+      hasOpenedDocument = true;
+    }
+    const value = execute(data.command);
+    if (!(value instanceof Promise)) return success(value);
+    isBusy = true;
+    void value.then(success).catch(failure).finally(() => { isBusy = false; });
+  } catch (error) {
+    failure(error);
+  }
+});
+
+process.on("exit", () => document.dispose());

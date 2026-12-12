@@ -1,0 +1,146 @@
+export interface DocumentInfo {
+  readonly id: string;
+  readonly name: string;
+  readonly pageCount: number;
+  readonly fileSize: number;
+}
+
+export interface PageFrame {
+  readonly documentId: string;
+  readonly pageIndex: number;
+  readonly width: number;
+  readonly height: number;
+  readonly pixels: Uint8Array;
+  readonly renderMs: number;
+}
+
+export type Result<T> =
+  | { readonly ok: true; readonly value: T }
+  | { readonly ok: false; readonly error: string };
+
+export interface ClearPdfApi {
+  onInterruption(callback: (id: string) => void): () => void;
+  apply(edit: EditRequest): Promise<Result<SessionInfo | null>>;
+  history(id: string, direction: "undo" | "redo"): Promise<Result<SessionInfo>>;
+  saveCopy(id: string): Promise<Result<SessionInfo | null>>;
+  notes(id: string, index: number): Promise<Result<readonly NoteObject[]>>;
+  find(id: string, pageIndex: number, query: string, start: number): Promise<Result<SearchHit | null>>;
+  images(id: string, index: number): Promise<Result<readonly ImageObject[]>>;
+  textObjects(documentId: string, pageIndex: number): Promise<Result<readonly TextObject[]>>;
+  saveEdit(edit: TextEdit): Promise<Result<SessionInfo | null>>;
+  openDocument(): Promise<Result<SessionInfo | null>>;
+  renderPage(documentId: string, pageIndex: number, width: number): Promise<Result<PageFrame>>;
+}
+
+export interface TextObject {
+  readonly index: number;
+  readonly text: string;
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export interface TextEdit {
+  readonly substitute?: boolean;
+  readonly documentId: string;
+  readonly pageIndex: number;
+  readonly index: number;
+  readonly text: string;
+}
+
+const MAX_TEXT_LENGTH = 2048;
+
+export function isTextEdit(value: unknown): value is TextEdit {
+  if (!value || typeof value !== "object") return false;
+  const edit = value as Partial<TextEdit>;
+  return typeof edit.documentId === "string" && edit.documentId.length <= 64 &&
+    Number.isSafeInteger(edit.pageIndex) && Number(edit.pageIndex) >= 0 &&
+    Number.isSafeInteger(edit.index) && Number(edit.index) >= 0 &&
+    (edit.substitute === undefined || typeof edit.substitute === "boolean") &&
+    typeof edit.text === "string" && edit.text.trim().length > 0 &&
+    edit.text.length <= MAX_TEXT_LENGTH && !/[\x00-\x1f\x7f\u2028\u2029]/u.test(edit.text);
+}
+
+export interface Box {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+export type ImageObject = Box & { readonly index: number };
+
+export type ObjectEdit =
+  | (ImageObject & {kind: "image"; action: "replace" | "delete" | "move";
+      pixels?: Uint8Array; pixelWidth?: number; pixelHeight?: number})
+  | {kind: "note"; x: number; y: number; text: string}
+  | (Box & {kind: "highlight"});
+
+export interface PageEdit {
+  kind: "pages";
+  action: "rotate" | "delete" | "move" | "extract" | "append";
+  pageIndex: number;
+  target?: number;
+  extra?: Uint8Array;
+}
+
+export type Change = PageEdit | ObjectEdit | {kind:"text"; index:number; text:string; substitute?:boolean};
+export interface EditRequest {
+  readonly documentId: string;
+  readonly pageIndex: number;
+  readonly change: Change;
+}
+
+export interface SessionInfo extends DocumentInfo {
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
+  readonly isDirty: boolean;
+  readonly isReadOnly: boolean;
+}
+
+function isPosition(value: number) {
+  return Number.isFinite(value) && value >= 0 && value <= 1;
+}
+
+function isBox(box: Box) {
+  const edge = 1 + Number.EPSILON;
+  return isPosition(box.x) && isPosition(box.y) && isPosition(box.width) && isPosition(box.height) &&
+    box.width > 0 && box.height > 0 && box.x + box.width <= edge && box.y + box.height <= edge;
+}
+
+export function isEditRequest(value: unknown): value is EditRequest {
+  if (!value || typeof value !== "object") return false;
+  const { documentId, pageIndex, change } = value as EditRequest;
+  if (typeof documentId !== "string" || !documentId || documentId.length > 64 ||
+    !Number.isSafeInteger(pageIndex) || pageIndex < 0 || !change || typeof change !== "object") return false;
+  switch (change.kind) {
+    case "pages":
+      return change.pageIndex === pageIndex && !("extra" in change) &&
+        ["rotate", "delete", "move", "extract", "append"].includes(change.action) &&
+        (change.action !== "move" || (Number.isSafeInteger(change.target) && Number(change.target) >= 0));
+    case "image":
+      return !("pixels" in change || "pixelWidth" in change || "pixelHeight" in change) &&
+        Number.isSafeInteger(change.index) && change.index >= 0 && isBox(change) &&
+        ["delete", "replace", "move"].includes(change.action);
+    case "text": return isTextEdit({ ...change, documentId, pageIndex });
+    case "note":
+      return isPosition(change.x) && isPosition(change.y) && typeof change.text === "string" &&
+        !!change.text.trim() && change.text.length <= MAX_TEXT_LENGTH && !change.text.includes("\0");
+    case "highlight": return isBox(change);
+    default: return false;
+  }
+}
+
+export interface NoteObject {
+  readonly index: number;
+  readonly x: number;
+  readonly y: number;
+  readonly text: string;
+}
+
+export interface SearchHit {
+  readonly index: number;
+  readonly length: number;
+  readonly boxes: readonly Box[];
+}
