@@ -3,7 +3,7 @@ import { extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { PdfClient } from "./pdf/client.js";
 import { prepareChange } from "./selection.js";
-import { isTextEdit, isEditRequest, type SessionInfo, type PageFrame, type Result } from "../shared/contracts.js";
+import { isTextEdit, isEditRequest, type Point, type SessionInfo, type PageFrame, type Result } from "../shared/contracts.js";
 
 let window: BrowserWindow | null = null;
 let pdf: PdfClient;
@@ -96,6 +96,29 @@ function pageObjects(type: "text" | "images" | "notes") {
   };
 }
 
+const SIZE_BATCH = 128;
+
+function dimensions(event: Electron.IpcMainInvokeEvent, id: unknown, start: unknown, count: unknown) {
+  assertTrustedSender(event);
+  if (!activeDocument || id !== activeDocument.id || typeof start !== "number" || !Number.isInteger(start) ||
+      start < 0 || start >= activeDocument.pageCount || typeof count !== "number" || !Number.isInteger(count) ||
+      count <= 0 || count > SIZE_BATCH) return invalid;
+  return pdf.request({ type: "dimensions", documentId: id, start, count });
+}
+
+function isPoint(value: unknown): value is Point {
+  if (!value || typeof value !== "object") return false;
+  const { x, y } = value as Point;
+  return Number.isFinite(x) && x >= 0 && x <= 1 && Number.isFinite(y) && y >= 0 && y <= 1;
+}
+
+function selection(event: Electron.IpcMainInvokeEvent, id: unknown, index: unknown, from: unknown, to: unknown) {
+  assertTrustedSender(event);
+  if (!activeDocument || id !== activeDocument.id || typeof index !== "number" || !Number.isInteger(index) ||
+      index < 0 || index >= activeDocument.pageCount || !isPoint(from) || !isPoint(to)) return invalid;
+  return pdf.request({ type: "selection", documentId: id, pageIndex: index, from, to });
+}
+
 const MAX_QUERY = 2048;
 const MAX_OFFSET = 0x7fffffff;
 function find(event: Electron.IpcMainInvokeEvent, id: unknown, index: unknown, query: unknown, start: unknown) {
@@ -169,6 +192,8 @@ app.whenReady().then(() => {
   for (const type of ["text", "images", "notes"] as const) {
     ipcMain.handle("document:" + type, pageObjects(type));
   }
+  ipcMain.handle("document:selection", selection);
+  ipcMain.handle("document:dimensions", dimensions);
   ipcMain.handle("document:find", find);
   ipcMain.handle("document:render", renderPage);
   createWindow();

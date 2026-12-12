@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({
   open: vi.fn(),
   render: vi.fn(),
+  dimensions: vi.fn(),
+  selection: vi.fn(),
   textObjects: vi.fn(),
   saveEdit: vi.fn(),
   snapshot: vi.fn(),
@@ -15,6 +17,8 @@ vi.mock("../../electron/pdf/document", () => ({
   PdfDocument: class {
     open = mocks.open;
     render = mocks.render;
+    dimensions = mocks.dimensions;
+    selection = mocks.selection;
     textObjects = mocks.textObjects;
     saveEdit = mocks.saveEdit;
     snapshot = mocks.snapshot;
@@ -96,6 +100,30 @@ describe("PDFium worker dispatch", () => {
       type: "render", documentId: "old", pageIndex: 0, width: 300,
     } } });
     expect(mocks.restore).not.toHaveBeenCalled();
+  });
+
+  it("dispatches dimensions and selection and survives malformed requests", async () => {
+    const port = Object.assign(new EventEmitter(), { postMessage: vi.fn() });
+    Object.defineProperty(process, "parentPort", { value: port, configurable: true });
+    process.argv = ["node", "worker", "pdfium.dll"];
+    await import("../../electron/pdf/worker");
+    for (const invalid of [null, {}, { data: null }]) port.emit("message", invalid);
+    port.emit("message", { data: { id: 1, command: { type: "unknown" } } });
+    expect(port.postMessage).toHaveBeenLastCalledWith({ id: 1, result: { ok: false, error: expect.any(String) } });
+    mocks.dimensions.mockReturnValueOnce([0, 1.5]);
+    const dimensions = { type: "dimensions", documentId: "test", start: 5, count: 2 };
+    port.emit("message", { data: { id: 2, command: dimensions } });
+    expect(mocks.dimensions).toHaveBeenCalledWith("test", 5, 2);
+    expect(port.postMessage).toHaveBeenLastCalledWith({ id: 2, result: { ok: true, value: [0, 1.5] } });
+    const from = { x: 0.1, y: 0.3 }, to = { x: 0.5, y: 0.3 };
+    const selection = { type: "selection", documentId: "test", pageIndex: 2, from, to };
+    mocks.selection.mockImplementationOnce(() => { throw new Error("Проверьте координаты."); });
+    port.emit("message", { data: { id: 3, command: { ...selection, from: null } } });
+    expect(port.postMessage).toHaveBeenLastCalledWith({ id: 3, result: { ok: false, error: "Проверьте координаты." } });
+    mocks.selection.mockReturnValueOnce(null);
+    port.emit("message", { data: { id: 4, command: selection } });
+    expect(mocks.selection).toHaveBeenLastCalledWith("test", 2, from, to);
+    expect(port.postMessage).toHaveBeenLastCalledWith({ id: 4, result: { ok: true, value: null } });
   });
 
   it("requires a parent port and a library path", async () => {

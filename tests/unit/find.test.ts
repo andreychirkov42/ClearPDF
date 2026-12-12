@@ -2,7 +2,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { resolve } from "node:path";
 import { createTestPdf } from "../fixtures/document";
 import { loadPdfium } from "../../electron/pdf/bindings";
-import { findOnPage } from "../../electron/pdf/find";
+import { findOnPage, selectOnPage } from "../../electron/pdf/find";
 import { listText, replaceText, withPage } from "../../electron/pdf/text";
 import { serialize } from "../../electron/pdf/save";
 
@@ -76,6 +76,9 @@ it("matches Cyrillic across case changes after the file is saved and reopened", 
   readPage(bytes, 0, page => {
     const match = findOnPage(api, page, "Москва", 0);
     expect(match).toMatchObject({ index: 0, length: 6 });
+    const [box] = match!.boxes;
+    const point = (fraction: number) => ({ x: box.x + box.width * fraction, y: box.y + box.height * 0.5 });
+    expect(selectOnPage(api, page, point(0.05), point(0.95))?.text).toBe("МОСКВА");
   });
 });
 
@@ -125,5 +128,29 @@ it("rejects native failures and invalid result ranges without leaking the search
         name === "countChars" || name === "findStart" ? ["closeText"] : ["findClose", "closeText"];
       expect(closed).toEqual(expected);
     }
+  });
+});
+
+it("checks native character indices and selection size before extracting text", () => {
+  readPage(sample, 0, page => {
+    const from = { x: 0.05, y: 0.18 }, to = { x: 0.14, y: 0.18 };
+    const limits = new Proxy(api, { get(target, key) {
+      if (key === "countChars") return () => 70_000;
+      if (key === "charAtPoint") return (_text: unknown, x: number) => x < 20 ? 0 : 65_536;
+      if (key === "pageText") return () => { throw new Error("Unexpected native extraction"); };
+      return Reflect.get(target, key);
+    } });
+    expect(() => selectOnPage(limits, page, from, to)).toThrow(/фрагмент/);
+    const errors = [
+      ["unproject", 0], ["charAtPoint", -3], ["charAtPoint", 9_999], ["countChars", 2_000_001],
+      ["pageText", 0], ["pageText", 999], ["countRects", -1], ["countRects", 4097],
+    ] as const;
+    for (const [name, value] of errors) {
+      const failing = new Proxy(api, { get(target, key) {
+        return key === name ? () => value : Reflect.get(target, key);
+      } });
+      expect(() => selectOnPage(failing, page, from, to)).toThrow();
+    }
+    expect(selectOnPage(api, page, from, to)?.text).toContain("Alp");
   });
 });

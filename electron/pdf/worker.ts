@@ -14,6 +14,8 @@ function execute(command: WorkerCommand) {
     case "apply": return document.apply(command.edit);
     case "history": return document.history(command.documentId, command.direction);
     case "export": return document.saveCopy(command.documentId, command.path);
+    case "dimensions": return document.dimensions(command.documentId, command.start, command.count);
+    case "selection": return document.selection(command.documentId, command.pageIndex, command.from, command.to);
     case "find": return document.find(command.documentId, command.pageIndex, command.query, command.start);
     case "notes": return document.notes(command.documentId, command.pageIndex);
     case "images": return document.images(command.documentId, command.pageIndex);
@@ -21,12 +23,15 @@ function execute(command: WorkerCommand) {
     case "save": return document.saveEdit(command.edit, command.path);
     case "text": return document.textObjects(command.documentId, command.pageIndex);
     case "render": return document.render(command.documentId, command.pageIndex, command.width);
+    default: throw new Error("Неизвестная операция с документом.");
   }
 }
 
 let isBusy = false;
 let hasOpenedDocument = false;
-port.on("message", ({ data }: { data: WorkerRequest }) => {
+port.on("message", (event: { data: WorkerRequest }) => {
+  const data = event?.data;
+  if (!data || !Number.isSafeInteger(data.id)) return;
   const success = (value: unknown) => {
     if (data.command.type === "open") hasOpenedDocument = true;
     const isChange = ["apply", "history", "export", "save"].includes(data.command.type);

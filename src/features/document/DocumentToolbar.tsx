@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ArrowDownToLine, ArrowLeftRight, ChevronLeft, ChevronRight, FilePlus2, Highlighter, Image,
-  Minus, MousePointer2, PanelLeft, Plus, RotateCw, Search, StickyNote, Trash2, Type } from "lucide-react";
+  Files, Minus, MousePointer2, PanelLeft, Plus, RotateCw, Search, StickyNote, Trash2, Type } from "lucide-react";
 import type { PageEdit } from "../../../shared/contracts";
 import type { Viewer, Tool } from "./useDocument";
 
@@ -21,6 +21,9 @@ export function DocumentToolbar({ viewer: v, isPanel, toggle }: {
         onClick={() => select(tool)}><Icon /><span>{name}</span></button>;
     })}
     <div className="spacer" />
+    <button aria-pressed={v.isContinuous} aria-label="Непрерывная прокрутка"
+      title={v.isContinuous ? "Перейти к одной странице" : "Непрерывная прокрутка"}
+      onClick={() => v.setContinuous(!v.isContinuous)}><Files /></button>
     <button title="Поиск · Ctrl+F" aria-label="Поиск" aria-pressed={v.tool === "search"}
       onClick={() => select("search")}><Search /></button>
     <div className="divider" />

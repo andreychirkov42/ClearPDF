@@ -1,12 +1,15 @@
-import { useLayoutEffect, useRef } from "react";
+import { memo, useLayoutEffect, useRef } from "react";
 import type { PageFrame } from "../../../shared/contracts";
 
-export function PageCanvas({ frame, cssWidth }: { frame: PageFrame; cssWidth: number }) {
+export const PageCanvas = memo(function PageCanvas({ frame, cssWidth }: { frame: PageFrame; cssWidth: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
     const context = canvas.current?.getContext("2d");
     if (!context) return;
-    const pixels = new Uint8ClampedArray(frame.pixels);
+    const source = frame.pixels;
+    const pixels = source.buffer instanceof ArrayBuffer
+      ? new Uint8ClampedArray(source.buffer, source.byteOffset, source.byteLength)
+      : new Uint8ClampedArray(source);
     context.putImageData(new ImageData(pixels, frame.width, frame.height), 0, 0);
   }, [frame]);
   return (
@@ -14,8 +17,8 @@ export function PageCanvas({ frame, cssWidth }: { frame: PageFrame; cssWidth: nu
       ref={canvas}
       width={frame.width}
       height={frame.height}
-      style={{ width: cssWidth, height: cssWidth * frame.height / frame.width }}
+      style={{ width: cssWidth, height: "100%" }}
       aria-label={`Страница ${frame.pageIndex + 1}`}
     />
   );
-}
+});

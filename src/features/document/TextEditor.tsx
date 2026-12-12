@@ -7,7 +7,7 @@ export function position(box: Box) {
     width: box.width * 100 + "%", height: box.height * 100 + "%" };
 }
 
-export function TextEditor({ viewer: v }: { viewer: Viewer }) {
+export function TextEditor({ viewer: v, isCurrent }: { viewer: Viewer; isCurrent: boolean }) {
   type Item = TextObject | ImageObject;
   const [items, setItems] = useState<readonly Item[] | null>(null);
   const [selected, select] = useState<Item | null>(null);
@@ -28,7 +28,7 @@ export function TextEditor({ viewer: v }: { viewer: Viewer }) {
     {items?.map((item, index) => <button key={item.index} className="hit"
       aria-label={"text" in item ? item.text : "Изображение " + (index + 1)}
       style={position(item)} onClick={() => select(item)} disabled={v.isBusy} />)}
-    {items && !items.length && <div className="hint">{isText ?
+    {isCurrent && items && !items.length && <div className="hint">{isText ?
       "Нет доступных фрагментов текста. Возможно, это скан." : "Нет доступных изображений"}</div>}
     {selected && ("text" in selected ? <EditDialog viewer={v} item={selected} close={close} /> :
       <ImageDialog viewer={v} item={selected} close={close} />)}

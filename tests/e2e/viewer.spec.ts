@@ -1,3 +1,4 @@
+import { PDFDocument } from "pdf-lib";
 import { createImagePdf } from "../fixtures/images";
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -9,6 +10,18 @@ let app: ElectronApplication;
 let page: Page;
 let directory: string;
 let filePath: string;
+
+function currentCanvas() {
+  return page.locator(".page-sheet[aria-current='page'] canvas");
+}
+
+function firstSheet() {
+  return page.locator(".page-sheet[data-page='1']");
+}
+
+function firstObject(name: string) {
+  return firstSheet().getByRole("button", { name, exact: true });
+}
 
 async function selectFile(path: string | null): Promise<void> {
   await app.evaluate(({ dialog }, selected) => {
@@ -41,24 +54,24 @@ test("opens PDFium pages, navigates and zooms through the normal controls", asyn
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await selectFile(filePath);
-  await expect(page.locator("canvas")).toHaveAttribute("aria-label", "Страница 1");
+  await expect(currentCanvas()).toHaveAttribute("aria-label", "Страница 1");
   await expect(page.getByRole("status")).toHaveCount(0);
   await expect(page.getByText("1 / 2", { exact: true })).toBeVisible();
-  const pixels = await page.locator("canvas").evaluate((element: HTMLCanvasElement) => {
+  const pixels = await currentCanvas().evaluate((element: HTMLCanvasElement) => {
     const data = element.getContext("2d")!.getImageData(0, 0, element.width, element.height).data;
     return [...data].some((value, index) => index % 4 !== 3 && value < 100);
   });
   expect(pixels).toBe(true);
   await page.getByRole("button", { name: "Следующая страница" }).click();
-  await expect(page.locator("canvas")).toHaveAttribute("aria-label", "Страница 2");
+  await expect(currentCanvas()).toHaveAttribute("aria-label", "Страница 2");
   await expect(page.getByRole("status")).toHaveCount(0);
-  const dimensions = await page.locator("canvas").evaluate((element: HTMLCanvasElement) => [element.width, element.height]);
+  const dimensions = await currentCanvas().evaluate((element: HTMLCanvasElement) => [element.width, element.height]);
   expect(dimensions[1]).toBeGreaterThan(dimensions[0]);
   await page.getByRole("button", { name: "Увеличить масштаб" }).click();
   await expect(page.getByText("125%", { exact: true })).toBeVisible();
   await expect(page.getByRole("status")).toHaveCount(0);
   await expect.poll(() =>
-    page.locator("canvas").evaluate((element: HTMLCanvasElement) => element.width),
+    currentCanvas().evaluate((element: HTMLCanvasElement) => element.width),
   ).toBeGreaterThan(dimensions[0]);
   await page.screenshot({ path: "work/viewer.png" });
   expect(errors).toEqual([]);
@@ -66,16 +79,16 @@ test("opens PDFium pages, navigates and zooms through the normal controls", asyn
 
 test("keeps the existing PDF after dialog cancellation and invalid input", async () => {
   await selectFile(filePath);
-  await expect(page.locator("canvas")).toBeVisible();
+  await expect(currentCanvas()).toBeVisible();
   await expect(page.getByRole("status")).toHaveCount(0);
   await selectFile(null);
-  await expect(page.locator("canvas")).toHaveAttribute("aria-label", "Страница 1");
+  await expect(currentCanvas()).toHaveAttribute("aria-label", "Страница 1");
   const brokenPath = join(directory, "Повреждённый.pdf");
   writeFileSync(brokenPath, "broken");
   await selectFile(brokenPath);
   await expect(page.getByRole("alert")).toBeVisible();
   await page.getByRole("button", { name: "Следующая страница" }).click();
-  await expect(page.locator("canvas")).toHaveAttribute("aria-label", "Страница 2");
+  await expect(currentCanvas()).toHaveAttribute("aria-label", "Страница 2");
 });
 
 test("rejects malformed IPC render requests without exposing Node to the page", async () => {
@@ -89,7 +102,7 @@ test("rejects malformed IPC render requests without exposing Node to the page", 
 
 test("reopens a document after the PDFium worker crashes", async () => {
   await selectFile(filePath);
-  await expect(page.locator("canvas")).toBeVisible();
+  await expect(currentCanvas()).toBeVisible();
   await expect(page.getByRole("status")).toHaveCount(0);
   await app.evaluate(({ app }) => {
     const worker = app.getAppMetrics().find((metric) => metric.name === "ClearPDF PDFium");
@@ -97,34 +110,40 @@ test("reopens a document after the PDFium worker crashes", async () => {
     process.kill(worker.pid);
   });
   await selectFile(filePath);
-  await expect(page.locator("canvas")).toHaveAttribute("aria-label", "Страница 1");
+  await expect(currentCanvas()).toHaveAttribute("aria-label", "Страница 1");
   await page.getByRole("button", { name: "Следующая страница" }).click();
-  await expect(page.locator("canvas")).toHaveAttribute("aria-label", "Страница 2");
+  await expect(currentCanvas()).toHaveAttribute("aria-label", "Страница 2");
 });
 
 test("does not display the previous page when a new page cannot be rendered", async () => {
+  const document = await PDFDocument.load(createTestPdf());
+  const pageCount = 40;
+  while (document.getPageCount() < pageCount) document.addPage();
+  writeFileSync(filePath, await document.save());
   await selectFile(filePath);
-  await expect(page.locator("canvas")).toHaveAttribute("aria-label", "Страница 1");
+  await button("Непрерывная прокрутка").click();
+  await expect(button("Непрерывная прокрутка")).toHaveAttribute("aria-pressed", "false");
+  await expect(currentCanvas()).toHaveAttribute("aria-label", "Страница 1");
   await expect(page.getByRole("status")).toHaveCount(0);
   await app.evaluate(({ app }) => {
     const worker = app.getAppMetrics().find((metric) => metric.name === "ClearPDF PDFium");
     if (!worker) throw new Error("PDFium worker not found");
     process.kill(worker.pid);
   });
-  await page.getByRole("button", { name: "Следующая страница" }).click();
+  await page.keyboard.press("End");
   await expect(page.getByRole("alert")).toBeVisible();
-  await expect(page.locator("canvas")).toHaveCount(0);
+  await expect(page.locator(".workspace canvas")).toHaveCount(0);
 });
 
 test("edits a selected text object and opens the saved copy", async () => {
   const target = join(directory, "Договор 2026.pdf");
   await selectFile(filePath);
-  await expect(page.locator("canvas")).toBeVisible();
+  await expect(currentCanvas()).toBeVisible();
   await page.getByRole("button", { name: "Изменить текст" }).click();
   const toggle = page.getByRole("button", { name: "Завершить правку" });
   expect(await toggle.evaluate(button => button.scrollWidth <= button.clientWidth &&
     button.scrollHeight <= button.clientHeight)).toBe(true);
-  await page.getByRole("button", { name: "ClearPDF native test" }).click();
+  await firstObject("ClearPDF native test").click();
   const field = page.getByRole("textbox", { name: "Текст фрагмента" });
   await field.fill("Invoice 2026");
   await app.evaluate(({ dialog }) => {
@@ -138,11 +157,11 @@ test("edits a selected text object and opens the saved copy", async () => {
   }, target);
   await save.click();
   await expect(page.locator(".document-title")).toHaveText("Договор 2026.pdf");
-  await expect(page.locator("canvas")).toBeVisible();
+  await expect(currentCanvas()).toBeVisible();
   await selectFile(target);
   await page.getByRole("button", { name: "Изменить текст" }).click();
-  await expect(page.getByRole("button", { name: "Invoice 2026" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "ClearPDF native test" })).toHaveCount(0);
+  await expect(firstObject("Invoice 2026")).toBeVisible();
+  await expect(firstObject("ClearPDF native test")).toHaveCount(0);
 });
 
 function button(name: string) {
@@ -163,30 +182,30 @@ test("applies multiple changes and preserves a Cyrillic note and text in the exp
   const target = await setupSave();
   await selectFile(filePath);
   await button("Изменить текст").click();
-  await button("ClearPDF native test").click();
+  await firstObject("ClearPDF native test").click();
   await page.getByLabel("Текст фрагмента").fill("Москва");
   await page.getByLabel(/DejaVu Sans/).check();
   await button("Применить").click();
   await button("Отменить").click();
   await button("Повторить").click();
   await button("Заметка").click();
-  await page.locator(".draw-layer").click({ position: { x: 80, y: 80 } });
+  await firstSheet().locator(".draw-layer").click({ position: { x: 80, y: 80 } });
   await page.getByLabel("Текст заметки").fill("Сверить номер");
   await button("Добавить").click();
   await button("Маркер").click();
-  const bounds = await page.locator(".draw-layer").boundingBox();
+  const bounds = await firstSheet().locator(".draw-layer").boundingBox();
   await page.mouse.move(bounds!.x + 50, bounds!.y + 140);
   await page.mouse.down();
   await page.mouse.move(bounds!.x + 150, bounds!.y + 165);
   await page.mouse.up();
-  await expect(page.locator(".draw-layer")).toHaveCount(0);
+  await expect(firstSheet().locator(".draw-layer")).toHaveCount(0);
   await button("Повернуть вправо").click();
   await button("Сохранить PDF").click();
   await expect(page.locator(".document-title")).toHaveText("Правки.pdf");
   await selectFile(target);
-  await expect(button("Сверить номер")).toBeAttached();
+  await expect(firstObject("Сверить номер")).toBeAttached();
   await button("Изменить текст").click();
-  await expect(button("Москва")).toBeVisible();
+  await expect(firstObject("Москва")).toBeVisible();
 });
 
 test("replaces a selected image and appends a second document", async () => {
@@ -195,7 +214,7 @@ test("replaces a selected image and appends a second document", async () => {
   writeFileSync(imagePath, createImagePdf());
   await selectFile(imagePath);
   await button("Изображения").click();
-  await button("Изображение 1").click();
+  await firstObject("Изображение 1").click();
   const png = join(directory, "Голубой.png");
   const pixels = await app.evaluate(({ dialog, nativeImage }, path) => {
     const data = nativeImage.createFromBitmap(Buffer.from([255, 0, 0, 255]), { width: 1, height: 1 });
@@ -213,8 +232,8 @@ test("replaces a selected image and appends a second document", async () => {
   await button("Сохранить PDF").click();
   await expect(page.locator(".document-title")).toHaveText("Правки.pdf");
   await selectFile(target);
-  await expect(page.locator("canvas")).toBeVisible();
-  const colors = await page.locator("canvas").evaluate((element: HTMLCanvasElement) => {
+  await expect(currentCanvas()).toBeVisible();
+  const colors = await currentCanvas().evaluate((element: HTMLCanvasElement) => {
     const pixel = (x: number) => [...element.getContext("2d")!.getImageData(x * element.width, 0.3 * element.height, 1, 1).data];
     return [pixel(0.2), pixel(0.7)];
   });
@@ -225,7 +244,7 @@ test("recovers applied edits when PDFium exits and finds the edited text", async
   const target = await setupSave();
   await selectFile(filePath);
   await button("Изменить текст").click();
-  await button("ClearPDF native test").click();
+  await firstObject("ClearPDF native test").click();
   await page.getByLabel("Текст фрагмента").fill("Revised");
   await button("Применить").click();
   await expect(button("Отменить")).toBeEnabled();
@@ -237,7 +256,7 @@ test("recovers applied edits when PDFium exits and finds the edited text", async
   await expect.poll(() => app.evaluate(({ app }, id) => app.getAppMetrics().some(m => m.pid === id), pid)).toBe(false);
   await expect(button("Отменить")).toBeDisabled();
   await button("Следующая страница").click();
-  await expect(page.locator("canvas")).toHaveAttribute("aria-label", "Страница 2");
+  await expect(currentCanvas()).toHaveAttribute("aria-label", "Страница 2");
   await button("Сохранить PDF").click();
   await expect(page.locator(".document-title")).toHaveText("Правки.pdf");
   await selectFile(target);
@@ -245,6 +264,6 @@ test("recovers applied edits when PDFium exits and finds the edited text", async
   await button("Поиск").click();
   await page.getByLabel("Найти в документе").fill("revised");
   await button("Далее").click();
-  await expect(page.locator(".match")).toBeVisible();
-  await expect(page.locator("canvas")).toHaveAttribute("aria-label", "Страница 1");
+  await expect(firstSheet().locator(".match")).toBeVisible();
+  await expect(currentCanvas()).toHaveAttribute("aria-label", "Страница 1");
 });

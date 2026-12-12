@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Change, ClearPdfApi, Result, SessionInfo } from "../../../shared/contracts";
-import { PAGE_CSS_WIDTH, usePageFrame } from "./usePageFrame";
+import { PAGE_WIDTH } from "./layout";
 
 const STEP = 0.25;
 const MIN = 0.25;
@@ -21,27 +21,33 @@ export function useDocument() {
     setDocument(doc => doc?.id === id && (doc.canUndo || doc.canRedo) ?
       { ...doc, canUndo: false, canRedo: false } : doc);
   }), []);
-  const page = usePageFrame(document, pageIndex, zoom, setError);
+  const [isContinuous, setContinuous] = useState(true);
+  const [jump, setJump] = useState({ index: 0 });
   const lock = useRef(false);
   const id = document?.id ?? "";
   const count = document?.pageCount ?? 1;
-  const go = (index: number) => setPageIndex(Math.max(0, Math.min(count - 1, index)));
+  const go = (value: number) => {
+    const index = Math.max(0, Math.min(count - 1, value));
+    setJump({ index });
+    setPageIndex(index);
+  };
   const scale = (value: number) => setZoom(Math.max(MIN, Math.min(MAX, value)));
   const run = createRunner({ lock, setWorking, setError, setDocument, setPageIndex, setTool });
-  const open = async () => { if (await run(api => api.openDocument(), 0)) scale(1); };
+  const open = async () => { if (await run(api => api.openDocument(), 0)) { scale(1); go(0); } };
   const save = () => run(api => api.saveCopy(id), pageIndex);
-  const apply = (change: Change) => {
+  const apply = (change: Change, index = pageIndex) => {
     const target = change.kind === "pages" && change.action === "move" ? change.target : undefined;
-    return run(api => api.apply({ documentId: id, pageIndex, change }), target ?? pageIndex);
+    return run(api => api.apply({ documentId: id, pageIndex: index, change }), target ?? index);
   };
   const history = (direction: "undo" | "redo") => run(api => api.history(id, direction), pageIndex);
-  const fit = () => scale(((window.document.querySelector(".workspace")?.clientWidth ?? PAGE_CSS_WIDTH) -
-    PAGE_MARGIN) / PAGE_CSS_WIDTH);
+  const fit = () => scale(((window.document.querySelector(".workspace")?.clientWidth ?? PAGE_WIDTH) -
+    PAGE_MARGIN) / PAGE_WIDTH);
   const viewer = {
-    ...page, document, pageIndex, zoom, error, open, apply, save, history, run, tool, setTool, setError, go,
+    jump, setPageIndex, isContinuous, setContinuous, cssWidth: Math.round(PAGE_WIDTH * zoom),
+    document, pageIndex, zoom, error, open, apply, save, history, run, tool, setTool, setError, go,
     previous: () => go(pageIndex - 1), next: () => go(pageIndex + 1), fit, reset: () => scale(1),
     zoomIn: () => scale(zoom + STEP), zoomOut: () => scale(zoom - STEP),
-    canZoomIn: zoom < MAX, canZoomOut: zoom > MIN, isBusy: isWorking || page.isRendering,
+    canZoomIn: zoom < MAX, canZoomOut: zoom > MIN, isBusy: isWorking,
   };
   useShortcuts(viewer);
   return viewer;

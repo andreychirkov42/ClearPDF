@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import { useEffect, useRef, useState } from "react";
 import { Search as Find, X } from "lucide-react";
 import type { SearchHit } from "../../../shared/contracts";
@@ -6,7 +7,7 @@ import { position } from "./TextEditor";
 
 type Hit = { item: SearchHit; page: number };
 
-export function Search({ viewer: v }: { viewer: Viewer }) {
+export function Search({ viewer: v, active }: { viewer: Viewer; active: HTMLElement | null }) {
   const [query, setQuery] = useState("");
   const [message, setMessage] = useState("");
   const [hit, setHit] = useState<Hit | null>(null);
@@ -14,10 +15,10 @@ export function Search({ viewer: v }: { viewer: Viewer }) {
   const version = useRef(0);
   useEffect(() => () => { version.current++; }, []);
   const marker = useRef<HTMLDivElement>(null);
-  const isMatch = hit?.page === v.pageIndex && v.frame?.pageIndex === v.pageIndex;
+  const isMatch = hit?.page === v.pageIndex && active?.dataset.page === String(v.pageIndex + 1);
   useEffect(() => {
     if (isMatch) marker.current?.scrollIntoView({ block: "center", inline: "nearest" });
-  }, [hit, isMatch]);
+  }, [hit, isMatch, active]);
 
   async function find() {
     const term = query.trim();
@@ -47,8 +48,8 @@ export function Search({ viewer: v }: { viewer: Viewer }) {
       <button disabled={isSearching || !query.trim()}>Далее</button>
       <button type="button" aria-label="Закрыть поиск" onClick={() => v.setTool("view")}><X /></button>
     </form>
-    {isMatch && hit.item.boxes.map((box, i) =>
-      <div key={i} className="mark match" ref={i === 0 ? marker : null} style={position(box)} />)}
+    {isMatch && active && createPortal(hit.item.boxes.map((box, i) =>
+      <div key={i} className="mark match" ref={i === 0 ? marker : null} style={position(box)} />), active)}
   </>;
 }
 

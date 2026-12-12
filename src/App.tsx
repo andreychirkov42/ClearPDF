@@ -1,12 +1,9 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { ArrowUpRight, FileText, FolderOpen, LockKeyhole, Redo2, Save, Undo2, X } from "lucide-react";
-import { TextEditor } from "./features/document/TextEditor";
+import { Workspace } from "./features/document/Workspace";
 import { useDocument, type Viewer } from "./features/document/useDocument";
-import { PageCanvas } from "./features/document/PageCanvas";
 import { DocumentToolbar, Navigation, PageActions } from "./features/document/DocumentToolbar";
-import { DrawLayer, Notes } from "./features/document/Annotations";
 import { Sidebar } from "./features/document/Sidebar";
-import { Search } from "./features/document/Search";
 
 export function App() {
   const v = useDocument();
@@ -31,7 +28,7 @@ export function App() {
 }
 
 const hints = {
-  view: "Локальный файл", text: "Выберите фрагмент текста", image: "Выберите изображение",
+  view: "Выделите текст мышью", text: "Выберите фрагмент текста", image: "Выберите изображение",
   note: "Щёлкните в нужном месте", highlight: "Выделите область мышью", search: "Enter — далее",
 };
 
@@ -54,29 +51,6 @@ function Header({ viewer: v }: { viewer: Viewer }) {
     </>}
     {!doc && <div className="local"><LockKeyhole />Файлы остаются на компьютере</div>}
   </header>;
-}
-
-function Workspace({ viewer: v }: { viewer: Viewer }) {
-  const workspace = useRef<HTMLElement>(null);
-  const id = v.document!.id;
-  const frame = v.frame?.documentId === id && v.frame.pageIndex === v.pageIndex ? v.frame : null;
-  useLayoutEffect(() => { workspace.current?.scrollTo(0, 0); }, [v.pageIndex]);
-  return <main className="workspace" ref={workspace} aria-busy={v.isBusy}>
-    {v.isBusy && <div className="progress" role="status">Обработка…</div>}
-    <div className="page-wrap">
-      <div className="page-sheet">
-        {frame && <>
-          <PageCanvas frame={frame} cssWidth={v.cssWidth} />
-          <div className="layer" key={id + ":" + v.pageIndex + ":" + v.tool}>
-            {v.tool === "view" && <Notes viewer={v} />}
-            {(v.tool === "text" || v.tool === "image") && <TextEditor viewer={v} />}
-            {(v.tool === "note" || v.tool === "highlight") && <DrawLayer viewer={v} />}
-          </div>
-        </>}
-        {v.tool === "search" && <Search key={id} viewer={v} />}
-      </div>
-    </div>
-  </main>;
 }
 
 function Welcome({ viewer: v }: { viewer: Viewer }) {

@@ -20,6 +20,8 @@ export type Result<T> =
 
 export interface ClearPdfApi {
   onInterruption(callback: (id: string) => void): () => void;
+  dimensions(id: string, start: number, count: number): Promise<Result<readonly number[]>>;
+  selection(id: string, pageIndex: number, from: Point, to: Point): Promise<Result<TextSelection | null>>;
   apply(edit: EditRequest): Promise<Result<SessionInfo | null>>;
   history(id: string, direction: "undo" | "redo"): Promise<Result<SessionInfo>>;
   saveCopy(id: string): Promise<Result<SessionInfo | null>>;
@@ -143,4 +145,14 @@ export interface SearchHit {
   readonly index: number;
   readonly length: number;
   readonly boxes: readonly Box[];
+}
+
+export interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+
+export interface TextSelection {
+  readonly boxes: readonly Box[];
+  readonly text: string;
 }

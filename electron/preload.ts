@@ -7,6 +7,8 @@ const api: ClearPdfApi = {
     ipcRenderer.on("document:interrupted", listener);
     return () => { ipcRenderer.removeListener("document:interrupted", listener); };
   },
+  dimensions: (id, start, count) => ipcRenderer.invoke("document:dimensions", id, start, count),
+  selection: (id, index, from, to) => ipcRenderer.invoke("document:selection", id, index, from, to),
   apply: edit => ipcRenderer.invoke("document:apply", edit),
   history: (id, direction) => ipcRenderer.invoke("document:history", id, direction),
   saveCopy: id => ipcRenderer.invoke("document:export", id),

@@ -70,11 +70,19 @@ aside { width: 202px; flex: none; background: #fafbfc; border-right: 1px solid v
 .thumbs img, .placeholder { max-width: 126px; max-height: 130px; box-shadow: 0 1px 5px #1a304a22; border: 1px solid #dfe4eb; }
 .placeholder { background: #f0f3f6; width: 100px; height: 128px; display: grid; place-items: center; }
 .thumbs [aria-current=true] :is(img,.placeholder) { outline: 2px solid #078578; outline-offset: 2px; }
-.workspace { flex: 1; overflow: auto; min-width: 0; }
-.page-wrap { padding: 24px; width: max-content; min-width: 100%; margin: auto; }
-.page-sheet { margin: auto; width: fit-content; position: relative; background: white;
+.workspace { overflow-anchor: none; flex: 1; overflow: auto; min-width: 0; }
+.workspace:has(dialog[open]) { overflow: hidden; }
+dialog { overscroll-behavior: contain; }
+.page-wrap { position: relative; min-width: 100%; margin: auto; }
+.page-sheet { left: 0; right: 0; margin: auto; position: absolute; background: white;
   box-shadow: 0 1px 5px #0f233520, 0 7px 28px #2c39430a; }
 canvas { display: block; }
+.sheet-status { position: absolute; top: 48px; text-align: center; width: 100%; color: var(--muted); }
+.selection-layer { position: absolute; inset: 0; cursor: text; }
+.selection-box { position: absolute; pointer-events: none; background: #288ce64d; border-radius: 2px; }
+.copy-text { position: absolute; background: #203548; color: white; font-size: 13px;
+  box-shadow: 0 2px 8px #11182733; padding: 10px 14px; }
+.copy-text:hover:enabled { background: #284a67; }
 .layer, .draw-layer { position: absolute; inset: 0; overflow: hidden; }
 .draw-layer { cursor: crosshair; touch-action: none; }
 .hit, .mark, .note { position: absolute; padding: 0; min-height: 0; min-width: 0; }
@@ -137,7 +145,7 @@ kbd { font: inherit; padding: 2px 6px; border: 1px solid var(--edge); border-bot
 .pencil div { background: #1b3842; border-radius: 4px 4px 0 0; height: 15px; border-bottom: 4px solid #dbe1e6; }
 .pencil:after { content: ""; position: absolute; bottom: -19px; left: 0; width: 17px; height: 19px;
   background: linear-gradient(#f3d9b5 65%, #233344 65%); clip-path: polygon(0 0,100% 0,50% 100%); }
-@media (max-width: 920px) {
+@media (max-width: 990px) {
   .toolbar button span { display: none; }
   aside { width: 185px; }
   .toolbar { gap: 1px; }

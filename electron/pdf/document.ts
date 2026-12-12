@@ -1,7 +1,7 @@
-import { findOnPage } from "./find.js";
+import { findOnPage, selectOnPage } from "./find.js";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
-import { isTextEdit, type EditRequest, type SessionInfo, type TextEdit, type DocumentInfo, type PageFrame } from "../../shared/contracts.js";
+import { isTextEdit, type Point, type TextSelection, type EditRequest, type SessionInfo, type TextEdit, type DocumentInfo, type PageFrame } from "../../shared/contracts.js";
 import { loadPdfium, type PdfiumApi } from "./bindings.js";
 import { openSource, memorySource, type PdfSource } from "./read-file.js";
 
@@ -12,6 +12,7 @@ import { listNotes, listImages, applyObjectEdit } from "./objects.js";
 import { editPages } from "./pages.js";
 import type { DocumentSnapshot } from "./protocol.js";
 
+const MAX_DIMENSION_BATCH = 128;
 const HISTORY_LIMIT = 20;
 const HISTORY_BYTES = 192 * 1024 * 1024;
 const MAX_RENDER_WIDTH = 4096;
@@ -144,6 +145,30 @@ export class PdfDocument {
     return { ...doc.info, canUndo: !!this.past.length, canRedo: !!this.future.length,
       isDirty: doc.info.id !== this.savedId,
       isReadOnly: this.api.signatureCount(doc.handle) !== 0 || this.api.securityRevision(doc.handle) !== -1 };
+  }
+
+  dimensions(documentId: string, start: number, count: number): number[] {
+    const doc = this.requirePage(documentId, start);
+    if (!Number.isSafeInteger(count) || count < 1 || count > MAX_DIMENSION_BATCH) {
+      throw new Error("Недопустимое количество страниц для расчёта размеров.");
+    }
+    const length = Math.min(count, doc.info.pageCount - start);
+    const ratios = Array.from({ length }, (_, offset) => {
+      const size = new Float32Array(2);
+      if (!this.api.pageSize(doc.handle, start + offset, size)) return 0;
+      const [width, height] = size;
+      if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return 0;
+      return height / width;
+    });
+    doc.source.check();
+    return ratios;
+  }
+
+  selection(documentId: string, pageIndex: number, from: Point, to: Point): TextSelection | null {
+    const doc = this.requirePage(documentId, pageIndex);
+    const selection = withPage(this.api, doc.handle, pageIndex, page => selectOnPage(this.api, page, from, to));
+    doc.source.check();
+    return selection;
   }
 
   find(id: string, index: number, query: string, start: number) {

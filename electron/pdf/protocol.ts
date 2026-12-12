@@ -1,4 +1,4 @@
-import type { Result, TextEdit, EditRequest, DocumentInfo } from "../../shared/contracts.js";
+import type { Point, Result, TextEdit, EditRequest, DocumentInfo } from "../../shared/contracts.js";
 
 export interface DocumentSnapshot {
   readonly info: DocumentInfo;
@@ -8,6 +8,8 @@ export interface DocumentSnapshot {
 
 export type WorkerCommand =
   | { readonly type: "open"; readonly path: string }
+  | { type: "dimensions"; documentId: string; start: number; count: number }
+  | { type: "selection"; documentId: string; pageIndex: number; from: Point; to: Point }
   | { type: "find"; documentId: string; pageIndex: number; query: string; start: number }
   | { type: "apply"; edit: EditRequest }
   | { type: "history"; documentId: string; direction: "undo" | "redo" }
