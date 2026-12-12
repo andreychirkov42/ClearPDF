@@ -6,6 +6,8 @@ export interface DocumentInfo {
 }
 
 export interface PageFrame {
+  readonly pageWidth?: number;
+  readonly pageHeight?: number;
   readonly documentId: string;
   readonly pageIndex: number;
   readonly width: number;
@@ -19,6 +21,8 @@ export type Result<T> =
   | { readonly ok: false; readonly error: string };
 
 export interface ClearPdfApi {
+  draftChanged(id: string, dirty: boolean): void;
+  themeChanged(theme: "dark" | "light"): void;
   onInterruption(callback: (id: string) => void): () => void;
   dimensions(id: string, start: number, count: number): Promise<Result<readonly number[]>>;
   selection(id: string, pageIndex: number, from: Point, to: Point): Promise<Result<TextSelection | null>>;
@@ -34,7 +38,32 @@ export interface ClearPdfApi {
   renderPage(documentId: string, pageIndex: number, width: number): Promise<Result<PageFrame>>;
 }
 
+export interface TextStyle {
+  readonly size: number;
+  readonly family: string;
+  readonly color: string;
+  readonly bold: boolean;
+  readonly italic: boolean;
+  readonly em: number;
+  readonly baseline: number;
+  readonly horizontal: boolean;
+}
+
+export interface TextFormat {
+  readonly indices: readonly number[];
+  readonly family: "sans" | "serif" | "mono";
+  readonly size: number;
+  readonly bold: boolean;
+  readonly italic: boolean;
+  readonly color: string;
+  readonly align: "left" | "center" | "right";
+  readonly width: number;
+  readonly lineHeight: number;
+  readonly origin?: Point;
+}
+
 export interface TextObject {
+  readonly style?: TextStyle;
   readonly index: number;
   readonly text: string;
   readonly x: number;
@@ -44,6 +73,7 @@ export interface TextObject {
 }
 
 export interface TextEdit {
+  readonly format?: TextFormat;
   readonly substitute?: boolean;
   readonly documentId: string;
   readonly pageIndex: number;
@@ -51,16 +81,41 @@ export interface TextEdit {
   readonly text: string;
 }
 
-const MAX_TEXT_LENGTH = 2048;
+export const MAX_TEXT_LENGTH = 2048;
+export const MAX_PARAGRAPH = 8192;
+export const MAX_LINES = 64;
+export const MAX_FRAGMENTS = 128;
+export const MIN_FONT = 4;
+export const MAX_FONT = 216;
+
+function validFormat(value: TextFormat, index: number, text: string) {
+  if (!value || typeof value !== "object" || !Array.isArray(value.indices)) return false;
+  const { indices, family, color, size, bold, italic, align, lineHeight, width, origin } = value;
+  if (!["sans", "serif", "mono"].includes(family) || !["left", "center", "right"].includes(align) ||
+      typeof color !== "string" || !/^#[\da-f]{6}$/i.test(color) ||
+      !Number.isFinite(size) || size < MIN_FONT || size > MAX_FONT ||
+      typeof bold !== "boolean" || typeof italic !== "boolean" ||
+      !Number.isFinite(lineHeight) || lineHeight < 1 || lineHeight > 3 ||
+      !isPosition(width) || width === 0 || text.length > MAX_PARAGRAPH ||
+      /[\x00-\x09\x0b-\x1f\x7f\u2028\u2029]/u.test(text)) return false;
+  const lines = text.split("\n");
+  if (lines.length > MAX_LINES || lines.some(line => line.length > MAX_TEXT_LENGTH)) return false;
+  if (origin !== undefined) return !!origin && isPosition(origin.x) && isPosition(origin.y) &&
+    origin.x + width <= 1 + Number.EPSILON && index === 0 && !indices.length && !!text.trim();
+  return indices.length <= MAX_FRAGMENTS && indices[0] === index &&
+    new Set(indices).size === indices.length && Array.from(indices).every(i => Number.isSafeInteger(i) && i >= 0);
+}
 
 export function isTextEdit(value: unknown): value is TextEdit {
   if (!value || typeof value !== "object") return false;
   const edit = value as Partial<TextEdit>;
-  return typeof edit.documentId === "string" && edit.documentId.length <= 64 &&
+  if (!(typeof edit.documentId === "string" && edit.documentId.length > 0 && edit.documentId.length <= 64 &&
     Number.isSafeInteger(edit.pageIndex) && Number(edit.pageIndex) >= 0 &&
     Number.isSafeInteger(edit.index) && Number(edit.index) >= 0 &&
     (edit.substitute === undefined || typeof edit.substitute === "boolean") &&
-    typeof edit.text === "string" && edit.text.trim().length > 0 &&
+    typeof edit.text === "string")) return false;
+  if (edit.format !== undefined) return !edit.substitute && validFormat(edit.format, edit.index!, edit.text);
+  return edit.text.trim().length > 0 &&
     edit.text.length <= MAX_TEXT_LENGTH && !/[\x00-\x1f\x7f\u2028\u2029]/u.test(edit.text);
 }
 
@@ -87,7 +142,7 @@ export interface PageEdit {
   extra?: Uint8Array;
 }
 
-export type Change = PageEdit | ObjectEdit | {kind:"text"; index:number; text:string; substitute?:boolean};
+export type Change = PageEdit | ObjectEdit | {kind:"text"; index:number; text:string; substitute?:boolean; format?:TextFormat};
 export interface EditRequest {
   readonly documentId: string;
   readonly pageIndex: number;

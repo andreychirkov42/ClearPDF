@@ -1,37 +1,13 @@
-import { readFileSync } from "node:fs";
-import type { TextEdit, TextObject } from "../../shared/contracts.js";
+import { bounds, formatBlock, loadTypeface, outsidePage, overlapArea, textStyle } from "./format.js";
+import { MAX_TEXT_LENGTH, type TextEdit, type TextObject } from "../../shared/contracts.js";
 import type { PdfiumApi } from "./bindings.js";
 
-const TRUE_TYPE = 2;
-const CID_FONT = 1;
 const TEXT_OBJECT = 1;
 const FILL_TEXT = 0;
-const GRID = 1_000_000;
 const MAX_PAGE_OBJECTS = 100_000;
 const MAX_TEXT_OBJECTS = 3000;
-const MAX_TEXT_BYTES = 4098;
-const EDGE_TOLERANCE = 0.001;
-
-function project(api: PdfiumApi, page: unknown, x: number, y: number) {
-  const dx = [0], dy = [0];
-  if (!api.project(page, 0, 0, GRID, GRID, 0, x, y, dx, dy)) {
-    throw new Error("Не удалось определить положение текста.");
-  }
-  return { x: dx[0] / GRID, y: dy[0] / GRID };
-}
-
-function bounds(api: PdfiumApi, page: unknown, object: unknown) {
-  const left = [0], bottom = [0], right = [0], top = [0];
-  if (!api.getBounds(object, left, bottom, right, top)) {
-    throw new Error("Не удалось определить границы строки.");
-  }
-  const a = project(api, page, left[0], bottom[0]);
-  const b = project(api, page, right[0], top[0]);
-  return {
-    x: Math.min(a.x, b.x), y: Math.min(a.y, b.y),
-    width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y),
-  };
-}
+// PDFium may add CR/LF and a null terminator to an extracted line.
+const MAX_TEXT_BYTES = (MAX_TEXT_LENGTH + 3) * 2;
 
 function extract(api: PdfiumApi, textPage: unknown, object: unknown): string {
   const length = api.readText(object, textPage, null, 0);
@@ -57,25 +33,11 @@ export function listText(api: PdfiumApi, page: unknown): TextObject[] {
       const box = bounds(api, page, object);
       if (box.width <= 0 || box.height <= 0) continue;
       if (items.length >= MAX_TEXT_OBJECTS) throw new Error("Слишком много фрагментов текста на странице.");
-      items.push({ index, text, ...box });
+      items.push({ index, text, ...box, style: textStyle(api, page, object) });
     }
     return items;
   } finally {
     api.closeText(textPage);
-  }
-}
-
-function overlapArea(a: ReturnType<typeof bounds>, b: TextObject): number {
-  const horizontal = Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x);
-  const vertical = Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y);
-  return Math.max(0, horizontal) * Math.max(0, vertical);
-}
-
-function readSubstituteFont() {
-  try {
-    return readFileSync(require.resolve("dejavu-fonts-ttf/ttf/DejaVuSans.ttf"));
-  } catch (cause) {
-    throw new Error("Не удалось прочитать шрифт DejaVu Sans.", { cause });
   }
 }
 
@@ -88,9 +50,7 @@ function createText(api: PdfiumApi, document: unknown, source: unknown) {
     !api.fillColor(source, red, green, blue, alpha)) {
     throw new Error("Не удалось прочитать оформление текста.");
   }
-  const bytes = readSubstituteFont();
-  const font = api.loadFont(document, bytes, bytes.length, TRUE_TYPE, CID_FONT);
-  if (!font) throw new Error("Не удалось встроить шрифт DejaVu Sans.");
+  const font = loadTypeface(api, document, { family: "sans", bold: false, italic: false });
   try {
     const object = api.newText(document, font, size[0]);
     if (!object) throw new Error("Не удалось создать текстовый фрагмент.");
@@ -114,6 +74,7 @@ function substituteFont(api: PdfiumApi, page: unknown, document: unknown, index:
 
 export function replaceText(api: PdfiumApi, page: unknown, edit: TextEdit, document: unknown) {
   const items = listText(api, page);
+  if (edit.format) return formatBlock({ api, page, document, items, format: edit.format }, edit.text);
   const old = items.find(item => item.index === edit.index);
   if (!old) throw new Error("Выберите доступный текстовый фрагмент.");
   const source = api.objectAt(page, edit.index);
@@ -121,9 +82,7 @@ export function replaceText(api: PdfiumApi, page: unknown, edit: TextEdit, docum
   const bytes = Buffer.from(edit.text.trimEnd() + "\0", "utf16le");
   if (!api.setText(object, bytes)) throw new Error("Не удалось изменить текст в этом шрифте.");
   const changed = bounds(api, page, object);
-  const outside = changed.x < -EDGE_TOLERANCE || changed.y < -EDGE_TOLERANCE ||
-    changed.x + changed.width > 1 + EDGE_TOLERANCE || changed.y + changed.height > 1 + EDGE_TOLERANCE;
-  if (outside || items.some(item => item !== old && overlapArea(changed, item) > overlapArea(old, item) + Number.EPSILON)) {
+  if (outsidePage(changed) || items.some(item => item !== old && overlapArea(changed, item) > overlapArea(old, item) + Number.EPSILON)) {
     throw new Error("Текст не помещается на странице или перекрывает соседнюю строку. Сократите его.");
   }
   if (!api.generate(page)) throw new Error("Не удалось обновить страницу.");

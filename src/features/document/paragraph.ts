@@ -1,0 +1,110 @@
+import { MAX_FRAGMENTS, MAX_LINES, type Box, type TextObject } from "../../../shared/contracts";
+
+export type Scope = "fragment" | "line" | "paragraph";
+export type Block = Box & { items: readonly TextObject[]; text: string };
+
+const SIZE_EPSILON = 0.06;
+const BASELINE_EPSILON = 0.16;
+const MAX_GAP = 0.8;
+const MIN_SPACE = 0.13;
+const LEFT_INDENT = 0.7;
+const MIN_LEADING = 0.92;
+const MAX_LEADING = 1.65;
+const em = (item: TextObject) => item.style?.em || item.height;
+const baseline = (item: TextObject) => item.style?.baseline ?? item.y + item.height;
+
+function compatible(a: TextObject, b: TextObject) {
+  const x = a.style;
+  const y = b.style;
+  return x?.horizontal && y?.horizontal && x.family === y.family && x.bold === y.bold &&
+    x.italic === y.italic && x.color === y.color && Math.abs(x.size - y.size) <= x.size * SIZE_EPSILON;
+}
+
+function linesFor(items: readonly TextObject[], seed: TextObject, aspect: number) {
+  const candidates = items.filter(item => item === seed || compatible(seed, item))
+    .sort((a, b) => baseline(a) - baseline(b));
+  const rows: TextObject[][] = [];
+  for (const item of candidates) {
+    const row = rows.at(-1);
+    if (!row || baseline(item) - baseline(row[0]) > em(seed) * BASELINE_EPSILON) rows.push([item]);
+    else row.push(item);
+  }
+  const lines: TextObject[][] = [];
+  for (const row of rows) {
+    let line: TextObject[] = [];
+    for (const item of row.sort((a, b) => a.x - b.x)) {
+      const previous = line.at(-1);
+      const gap = previous && (item.x - previous.x - previous.width) * aspect / em(seed);
+      if (gap === undefined || gap > MAX_GAP || gap < -MIN_SPACE) {
+        line = [];
+        lines.push(line);
+      }
+      line.push(item);
+    }
+  }
+  return lines;
+}
+
+function lineText(line: readonly TextObject[], aspect: number) {
+  return line.map((item, index) => {
+    const left = line[index - 1];
+    if (!left) return item.text;
+    const space = (item.x - left.x - left.width) * aspect > em(left) * MIN_SPACE;
+    return (space && !/^\s/u.test(item.text) ? " " : "") + item.text;
+  }).join("");
+}
+
+function paragraph(lines: TextObject[][], chosen: TextObject[], aspect: number) {
+  const first = chosen[0];
+  const column = lines.filter(([item]) => Math.abs(item.x - first.x) * aspect <= em(first) * LEFT_INDENT);
+  const follows = (a: TextObject[], b: TextObject[]) => {
+    const difference = (baseline(b[0]) - baseline(a[0])) / em(first);
+    return difference >= MIN_LEADING && difference <= MAX_LEADING;
+  };
+  let start = column.indexOf(chosen);
+  let end = start;
+  while (start > 0 && follows(column[start - 1], column[start])) start--;
+  while (end + 1 < column.length && follows(column[end], column[end + 1])) end++;
+  const result = column.slice(start, end + 1);
+  return result.length > MAX_LINES || result.flat().length > MAX_FRAGMENTS ? [chosen] : result;
+}
+
+export function blockFor(items: readonly TextObject[], seed: TextObject, scope: Scope, aspect: number): Block {
+  if (scope === "fragment" || !seed.style?.horizontal) return { ...seed, items: [seed] };
+  const lines = linesFor(items, seed, aspect);
+  const chosen = lines.find(line => line.includes(seed));
+  if (!chosen || chosen.length > MAX_FRAGMENTS) return { ...seed, items: [seed] };
+  const rows = scope === "line" ? [chosen] : paragraph(lines, chosen, aspect);
+  const selected = rows.flat();
+  const x = Math.min(...selected.map(item => item.x));
+  const y = Math.min(...selected.map(item => item.y));
+  const width = Math.max(...selected.map(item => item.x + item.width)) - x;
+  const height = Math.max(...selected.map(item => item.y + item.height)) - y;
+  return { x, y, width, height, items: selected, text: rows.map(row => lineText(row, aspect)).join("\n") };
+}
+
+export function wrapLines(text: string, width: number, measure: (line: string) => number) {
+  const result: string[] = [];
+  for (const input of text.split("\n")) {
+    let row = "";
+    for (const token of input.match(/\s+|\S+/gu) ?? []) {
+      if (row.trim() && token.trim() && measure(row + token) > width) {
+        result.push(row.trimEnd());
+        row = "";
+      }
+      if (!token.trim() || measure(row + token) <= width) {
+        row += token;
+        continue;
+      }
+      for (const char of token) {
+        if (row && measure(row + char) > width) {
+          result.push(row.trimEnd());
+          row = "";
+        }
+        row += char;
+      }
+    }
+    result.push(row.trimEnd());
+  }
+  return result;
+}

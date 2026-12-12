@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+import { isTextEdit, type TextObject, type TextFormat } from "../../shared/contracts";
+import { blockFor, wrapLines } from "../../src/features/document/paragraph";
+
+const format: TextFormat = {
+  indices: [1, 2], family: "sans", color: "#0033ff", size: 12, bold: true, italic: false,
+  lineHeight: 1.25, width: 0.6, align: "center",
+};
+const edit = { documentId: "demo", pageIndex: 0, index: 1, text: "Раз\nДва", format };
+
+describe("editing a PDF paragraph", () => {
+  it("accepts new lines, scoped deletion and insertion", () => {
+    expect(isTextEdit(edit)).toBe(true);
+    expect(isTextEdit({ ...edit, text: "" })).toBe(true);
+    expect(isTextEdit({ ...edit, index: 0, format: { ...format, indices: [], origin: { x: 0.1, y: 0.1 } } })).toBe(true);
+    expect(isTextEdit({ ...edit, format: undefined })).toBe(false);
+  });
+
+  it("rejects malformed, oversized or ambiguous requests", () => {
+    for (const patch of [{ size: NaN }, { size: 999 }, { width: -1 }, { family: "unknown" },
+      { lineHeight: 0 }, { indices: [] }, { indices: [2, 1] }, { indices: [1, 1] },
+      { indices: [1, -2] }, { color: "red" }, { origin: { x: 0, y: 0 } }, { bold: "false" }]) {
+      expect(isTextEdit({ ...edit, format: { ...format, ...patch } })).toBe(false);
+    }
+    for (const text of ["x".repeat(2049), "a\n".repeat(70), "null\0byte", "a\tb"]) {
+      expect(isTextEdit({ ...edit, text })).toBe(false);
+    }
+    expect(isTextEdit({ ...edit, index: 0, format: { ...format, indices: [], origin: { x: 0.9, y: 0 } } })).toBe(false);
+  });
+
+  it("wraps words, explicit line breaks, blank lines and long tokens", () => {
+    const measure = (value: string) => Array.from(value).length;
+    expect(wrapLines("Слово и два\n\n123456789", 7, measure)).toEqual(["Слово и", "два", "", "1234567", "89"]);
+    expect(wrapLines("👍👍👍👍👍", 3, measure)).toEqual(["👍👍👍", "👍👍"]);
+    expect(wrapLines("   Текст", 10, measure)).toEqual(["   Текст"]);
+    expect(wrapLines("", 10, measure)).toEqual([""]);
+  });
+
+  it("groups compatible fragments without joining distant columns or a heading", () => {
+    const object = (index: number, x: number, y: number, text: string): TextObject => ({
+      index, x, y, text, width: 0.1, height: 0.02,
+      style: { size: 12, family: "Arial", em: 0.025, baseline: y + 0.02, horizontal: true,
+        color: "#000000", bold: index === 4, italic: false },
+    });
+    const items = [object(0, 0.1, 0.1, "Новый"), object(1, 0.209, 0.1, "текст"),
+      object(2, 0.7, 0.1, "Сумма"), object(3, 0.1, 0.132, "строка"), object(4, 0.1, 0.164, "Итого")];
+    const block = blockFor(items, items[1], "paragraph", 0.75);
+    expect(block.items.map(item => item.index)).toEqual([0, 1, 3]);
+    expect(block.text).toBe("Новый текст\nстрока");
+    expect(blockFor(items, items[1], "line", 0.75).text).toBe("Новый текст");
+    expect(blockFor(items, items[1], "fragment", 0.75).text).toBe("текст");
+  });
+});

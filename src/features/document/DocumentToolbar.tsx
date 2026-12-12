@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ArrowDownToLine, ArrowLeftRight, ChevronLeft, ChevronRight, FilePlus2, Highlighter, Image,
-  Files, Minus, MousePointer2, PanelLeft, Plus, RotateCw, Search, StickyNote, Trash2, Type } from "lucide-react";
+  Files, Minus, MousePointer2, PanelLeft, Plus, RotateCw, Search, StickyNote, Trash2, Type, TextCursorInput } from "lucide-react";
 import type { PageEdit } from "../../../shared/contracts";
 import type { Viewer, Tool } from "./useDocument";
 
@@ -35,7 +35,7 @@ export function DocumentToolbar({ viewer: v, isPanel, toggle }: {
 }
 
 const tools = [
-  ["text", "Изменить текст", Type], ["image", "Изображения", Image],
+  ["text", "Изменить текст", Type], ["insert", "Добавить текст", TextCursorInput], ["image", "Изображения", Image],
   ["highlight", "Маркер", Highlighter], ["note", "Заметка", StickyNote],
 ] as const;
 

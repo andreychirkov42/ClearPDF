@@ -216,7 +216,7 @@ export class PdfDocument {
   }
 
   saveEdit(edit: TextEdit, path: string) {
-    if (!isTextEdit(edit)) throw new Error("Введите одну непустую строку текста.");
+    if (!isTextEdit(edit)) throw new Error("Проверьте текст и параметры оформления.");
     const original = this.editableDocument(edit.documentId, edit.pageIndex);
     const result = this.modify(original.source, { ...edit, change: { ...edit, kind: "text" } });
     return this.commit(original, result.bytes, edit.pageIndex, result.expected, path);
@@ -242,7 +242,7 @@ export class PdfDocument {
       const expected = withPage(this.api, working, pageIndex, page => {
         if (change.kind === "text") {
           const edit = { ...change, pageIndex, documentId };
-          if (!isTextEdit(edit)) throw new Error("Введите одну непустую строку текста.");
+          if (!isTextEdit(edit)) throw new Error("Проверьте текст и параметры оформления.");
           return replaceText(this.api, page, edit, working);
         }
         if (change.kind !== "pages") applyObjectEdit(this.api, page, change, working);
@@ -264,7 +264,9 @@ export class PdfDocument {
       if (expected) {
         const actual = withPage(this.api, handle, pageIndex, page => listText(this.api, page));
         if (pageCount !== original.info.pageCount || actual.length !== expected.length ||
-            actual.some((item, index) => item.text !== expected[index])) {
+            actual.some((item, index) => item.text !== expected[index] &&
+              // PDFium collapses consecutive spaces when extracting text, even when their advances are preserved.
+              item.text !== expected[index].replace(/ {2,}/g, " "))) {
           throw new Error("Шрифт или структура страницы не позволяют сохранить текст без искажений.");
         }
       }
@@ -325,7 +327,7 @@ export class PdfDocument {
         throw new Error("Не удалось подготовить изображение страницы.");
       }
       this.api.renderBitmap(bitmap, page, 0, 0, width, height, 0, RENDER_ANNOTATIONS_RGBA);
-      return { documentId, pageIndex, width, height, pixels, renderMs: performance.now() - started };
+      return { documentId, pageIndex, width, height, pageWidth, pageHeight, pixels, renderMs: performance.now() - started };
     } finally {
       this.api.destroyBitmap(bitmap);
     }

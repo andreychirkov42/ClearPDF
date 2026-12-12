@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { ArrowUpRight, FileText, FolderOpen, LockKeyhole, Redo2, Save, Undo2, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Moon, Sun, ArrowUpRight, FileText, FolderOpen, LockKeyhole, Redo2, Save, Undo2, X } from "lucide-react";
+import { InlineEditor } from "./features/document/InlineEditor";
 import { Workspace } from "./features/document/Workspace";
 import { useDocument, type Viewer } from "./features/document/useDocument";
 import { DocumentToolbar, Navigation, PageActions } from "./features/document/DocumentToolbar";
@@ -8,9 +9,25 @@ import { Sidebar } from "./features/document/Sidebar";
 export function App() {
   const v = useDocument();
   const [isPanel, showPanel] = useState(true);
-  return <div className="application">
-    <Header viewer={v} />
-    <DocumentToolbar viewer={v} isPanel={isPanel} toggle={() => showPanel(!isPanel)} />
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    try { return localStorage.getItem("clearpdf-theme") === "light" ? "light" : "dark"; }
+    catch { return "dark"; }
+  });
+  useEffect(() => {
+    window.clearPdf?.themeChanged(theme);
+    try { localStorage.setItem("clearpdf-theme", theme); }
+    catch { v.setError("Не удалось запомнить тему. Выбранные цвета сохранятся до закрытия окна."); }
+  }, [theme, v.setError]);
+  const isDark = theme === "dark";
+  const label = isDark ? "Светлая тема" : "Тёмная тема";
+  return <div className="application" data-theme={theme}>
+    <Header viewer={v}>
+      <button title={label} aria-label={label} onClick={() => setTheme(isDark ? "light" : "dark")}>
+        {isDark ? <Sun /> : <Moon />}
+      </button>
+    </Header>
+    {v.draft ? <InlineEditor viewer={v} draft={v.draft} /> :
+      <DocumentToolbar viewer={v} isPanel={isPanel} toggle={() => showPanel(!isPanel)} />}
     {v.error && <div className="error" role="alert">{v.error}
       <button onClick={() => v.setError(null)} aria-label="Закрыть сообщение"><X /></button></div>}
     {!v.document ? <Welcome viewer={v} /> : <>
@@ -18,38 +35,40 @@ export function App() {
         {isPanel && <Sidebar viewer={v} />}
         <Workspace viewer={v} />
       </div>
-      <footer>
+      <footer inert={!!v.draft}>
         <div>{formatSize(v.document.fileSize)}{!isPanel && <PageActions viewer={v} />}</div>
         <Navigation viewer={v} />
-        <span>{v.document.isReadOnly ? "Только просмотр" : hints[v.tool]}</span>
+        <span>{v.draft ? "Ctrl+Enter · применить" : v.document.isReadOnly ? "Только просмотр" : hints[v.tool]}</span>
       </footer>
     </>}
   </div>;
 }
 
 const hints = {
-  view: "Выделите текст мышью", text: "Выберите фрагмент текста", image: "Выберите изображение",
+  insert: "Укажите место на странице", view: "Двойной щелчок · правка текста", text: "Выберите фрагмент текста", image: "Выберите изображение",
   note: "Щёлкните в нужном месте", highlight: "Выделите область мышью", search: "Enter — далее",
 };
 
-function Header({ viewer: v }: { viewer: Viewer }) {
+function Header({ viewer: v, children }: { viewer: Viewer; children: React.ReactNode }) {
   const doc = v.document;
+  const locked = v.isBusy || !!v.draft;
   return <header>
     <div className="brand"><div className="logo"><FileText /></div>Clear<span>PDF</span></div>
     {doc && <>
       <div className="divider" />
-      <button onClick={v.open} disabled={v.isBusy} title="Открыть PDF · Ctrl+O" aria-label="Открыть PDF"><FolderOpen /></button>
+      <button onClick={v.open} disabled={locked} title="Открыть PDF · Ctrl+O" aria-label="Открыть PDF"><FolderOpen /></button>
       <div className="document-title" title={doc.name}>{doc.name}</div>
       {doc.isDirty && <span className="dirty" title="Есть несохранённые изменения">Изменён</span>}
       <div className="spacer" />
-      <button onClick={() => v.history("undo")} disabled={v.isBusy || !doc.canUndo} aria-label="Отменить"
+      <button onClick={() => v.history("undo")} disabled={locked || !doc.canUndo} aria-label="Отменить"
         title="Отменить · Ctrl+Z"><Undo2 /></button>
-      <button onClick={() => v.history("redo")} disabled={v.isBusy || !doc.canRedo} aria-label="Повторить"
+      <button onClick={() => v.history("redo")} disabled={locked || !doc.canRedo} aria-label="Повторить"
         title="Повторить · Ctrl+Y"><Redo2 /></button>
-      <button className="primary" aria-label="Сохранить PDF" title="Сохранить под новым именем · Ctrl+S"
-        onClick={v.save} disabled={v.isBusy || doc.isReadOnly}><Save />Сохранить копию</button>
+      {!v.draft && <button className="primary" aria-label="Сохранить PDF" title="Сохранить под новым именем · Ctrl+S"
+        onClick={v.save} disabled={v.isBusy || doc.isReadOnly}><Save />Сохранить копию</button>}
     </>}
     {!doc && <div className="local"><LockKeyhole />Файлы остаются на компьютере</div>}
+    <div className="divider" />{children}
   </header>;
 }
 

@@ -15,7 +15,8 @@ let directory: string;
 test.beforeEach(async () => {
   directory = mkdtempSync(join(tmpdir(), "clearpdf-reading-"));
   app = await electron.launch({
-    args: [".", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"],
+    args: [".", "--user-data-dir=" + join(directory, "profile"),
+      "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"],
     env: { ...process.env, CLEARPDF_TEST_MODE: "1" },
   });
   page = await app.firstWindow();
@@ -24,7 +25,7 @@ test.beforeEach(async () => {
 
 test.afterEach(async () => {
   await app?.close();
-  rmSync(directory, { recursive: true, force: true });
+  rmSync(directory, { recursive: true, force: true, maxRetries: 5 });
 });
 
 function button(name: string) {
@@ -137,11 +138,15 @@ test("edits only the second of two simultaneously visible sheets and reopens the
   await button("Изменить текст").click();
   await expect(object(1, "First sheet")).toBeVisible();
   await object(2, "Second sheet").click();
-  const field = page.getByLabel("Текст фрагмента");
+  const field = page.locator("textarea[aria-label='Текст фрагмента']");
   await expect(field).toHaveValue("Second sheet");
+  await expect(page.locator(".format-bar")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await field.fill("Edited sheet");
   await button("Применить").click();
   await expect(button("Отменить")).toBeEnabled();
+  await expect(button("Завершить правку")).toHaveAttribute("aria-pressed", "true");
+  await expect(object(2, "Edited sheet")).toBeVisible();
   await button("Сохранить PDF").click();
   await expect(page.locator(".document-title")).toHaveText("Изменено.pdf");
   expect(readFileSync(original).equals(bytes)).toBe(true);
@@ -231,7 +236,7 @@ test("keeps an uncommitted text edit open during wheel gestures", async () => {
   await openBytes(await pdf.save());
   await button("Изменить текст").click();
   await sheet(1).getByRole("button", { name: "Draft" }).click();
-  const field = page.getByLabel("Текст фрагмента");
+  const field = page.locator("textarea[aria-label='Текст фрагмента']");
   await field.fill("Not applied yet");
   await page.mouse.move(260, 340);
   await page.mouse.wheel(0, 4800);
@@ -239,6 +244,8 @@ test("keeps an uncommitted text edit open during wheel gestures", async () => {
   await expect(field).toHaveValue("Not applied yet");
   await expect(sheet(1)).toBeInViewport();
   await page.keyboard.press("Escape");
+  await expect(field).toHaveCount(0);
+  await expect(page.locator(".format-bar")).toHaveCount(0);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(button("Отменить")).toBeDisabled();
 });

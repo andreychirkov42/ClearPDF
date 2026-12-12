@@ -25,7 +25,7 @@ export function Sidebar({ viewer: v }: { viewer: Viewer }) {
     if (y < target.scrollTop || y + ROW > target.scrollTop + height) target.scrollTop = y;
     setOffset(target.scrollTop);
   }, [v.pageIndex, doc.id, height]);
-  return <aside>
+  return <aside inert={!!v.draft}>
     <div className="panel-title">Страницы <span>{doc.pageCount}</span></div>
     <PageActions viewer={v} />
     <div className="thumbs" ref={panel} onScroll={e => setOffset(e.currentTarget.scrollTop)}>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { Draft } from "./draft";
 import type { Change, ClearPdfApi, Result, SessionInfo } from "../../../shared/contracts";
 import { PAGE_WIDTH } from "./layout";
 
@@ -6,7 +7,7 @@ const STEP = 0.25;
 const MIN = 0.25;
 const MAX = 4;
 const PAGE_MARGIN = 56;
-export type Tool = "view" | "text" | "image" | "note" | "highlight" | "search";
+export type Tool = "view" | "insert" | "text" | "image" | "note" | "highlight" | "search";
 type Operation = (api: ClearPdfApi) => Promise<Result<SessionInfo | null>>;
 export type Viewer = ReturnType<typeof useDocument>;
 
@@ -14,6 +15,7 @@ export function useDocument() {
   const [document, setDocument] = useState<SessionInfo | null>(null);
   const [pageIndex, setPageIndex] = useState(0);
   const [zoom, setZoom] = useState(1);
+  const [draft, setDraft] = useState<Draft | null>(null);
   const [tool, setTool] = useState<Tool>("view");
   const [isWorking, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -42,7 +44,15 @@ export function useDocument() {
   const history = (direction: "undo" | "redo") => run(api => api.history(id, direction), pageIndex);
   const fit = () => scale(((window.document.querySelector(".workspace")?.clientWidth ?? PAGE_WIDTH) -
     PAGE_MARGIN) / PAGE_WIDTH);
+  const begin = (value: Draft) => {
+    if (isWorking || draft || value.id !== document?.id || document.isReadOnly) return;
+    setError(null);
+    setDraft(value);
+    setPageIndex(value.pageIndex);
+    setTool("text");
+  };
   const viewer = {
+    begin, draft, setDraft,
     jump, setPageIndex, isContinuous, setContinuous, cssWidth: Math.round(PAGE_WIDTH * zoom),
     document, pageIndex, zoom, error, open, apply, save, history, run, tool, setTool, setError, go,
     previous: () => go(pageIndex - 1), next: () => go(pageIndex + 1), fit, reset: () => scale(1),
@@ -91,7 +101,7 @@ function createRunner(state: State) {
 function useShortcuts(v: Viewer) {
   useEffect(() => {
     function keyboard(event: KeyboardEvent) {
-      if (document.querySelector("dialog[open]") || v.isBusy) return;
+      if (v.draft || document.querySelector("dialog[open]") || v.isBusy) return;
       if (event.code === "Escape") v.setTool("view");
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
       const doc = v.document;

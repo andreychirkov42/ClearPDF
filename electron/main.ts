@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from "electron";
 import { extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { PdfClient } from "./pdf/client.js";
@@ -8,6 +8,7 @@ import { isTextEdit, isEditRequest, type Point, type SessionInfo, type PageFrame
 let window: BrowserWindow | null = null;
 let pdf: PdfClient;
 let isBusy = false;
+let hasDraft = false;
 let activeDocument: SessionInfo | null = null;
 const entryPath = join(__dirname, "../../dist/index.html");
 const entryUrl = pathToFileURL(entryPath).href;
@@ -23,7 +24,7 @@ function assertTrustedSender(event: Electron.IpcMainInvokeEvent): void {
 }
 
 function confirmDiscard(parent: BrowserWindow) {
-  if (!activeDocument?.isDirty) return true;
+  if (!activeDocument?.isDirty && !hasDraft) return true;
   return dialog.showMessageBoxSync(parent, {
     type: "warning", message: "Закрыть документ без сохранения?",
     detail: "Все несохранённые изменения будут потеряны.",
@@ -38,7 +39,10 @@ function mutate(action: (parent: BrowserWindow, input: unknown, direction: unkno
     isBusy = true;
     try {
       const result = await action(window, input, direction);
-      if (result.ok && result.value) activeDocument = result.value;
+      if (result.ok && result.value) {
+        activeDocument = result.value;
+        hasDraft = false;
+      }
       return result;
     } catch (error) {
       process.stderr.write(`Document operation failed: ${String(error)}\n`);
@@ -152,7 +156,7 @@ function createWindow(): void {
     height: 900,
     minWidth: 800,
     minHeight: 600,
-    backgroundColor: "#f4f4f2",
+    backgroundColor: "#101319",
     show: false,
     webPreferences: {
       preload: join(__dirname, "preload.js"),
@@ -196,6 +200,15 @@ app.whenReady().then(() => {
   ipcMain.handle("document:dimensions", dimensions);
   ipcMain.handle("document:find", find);
   ipcMain.handle("document:render", renderPage);
+  ipcMain.on("document:draft", (event, id, dirty) => {
+    if (event.sender !== window?.webContents || event.senderFrame?.url !== entryUrl) return;
+    if (id === activeDocument?.id && typeof dirty === "boolean") hasDraft = dirty;
+  });
+  ipcMain.on("app:theme", (event, theme) => {
+    if (event.sender !== window?.webContents || event.senderFrame?.url !== entryUrl) return;
+    if (theme === "light" || theme === "dark") nativeTheme.themeSource = theme;
+  });
+  nativeTheme.themeSource = "dark";
   createWindow();
 }).catch((error: unknown) => {
   process.stderr.write(`Application startup failed: ${String(error)}\n`);

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Viewer } from "./useDocument";
-import { TextEditor } from "./TextEditor";
+import { InsertLayer, startAt, TextEditor } from "./TextEditor";
 import { DrawLayer, Notes } from "./Annotations";
 import { PageCanvas } from "./PageCanvas";
 import { Search } from "./Search";
@@ -13,12 +13,13 @@ export function Workspace({ viewer: v }: { viewer: Viewer }) {
   const view = useViewport(v);
   const [active, setActive] = useState<HTMLDivElement | null>(null);
   const id = v.document!.id;
+  const pages = v.draft && !view.pages.includes(v.draft.pageIndex) ? [...view.pages, v.draft.pageIndex] : view.pages;
   return <main className="workspace" ref={view.root} onScroll={view.onScroll} aria-busy={v.isBusy}>
     {v.isBusy && <div className="progress" role="status">Обработка…</div>}
     {!view.canScroll && v.isContinuous && <div className="hint">Для этого размера доступен постраничный просмотр</div>}
     {v.tool === "search" && <Search key={id} viewer={v} active={active} />}
     <div className="page-wrap" style={{ height: view.layout.height, width: v.cssWidth + 48 }}>
-      {view.pages.map(index => {
+      {pages.map(index => {
         if (index >= v.document!.pageCount) return null;
         const slot = view.single ? 0 : index;
         const isCurrent = v.pageIndex === index;
@@ -47,11 +48,13 @@ function Sheet({ viewer: v, index, ratio }: { viewer: Viewer; index: number; rat
     {!frame && <div className="sheet-status">Страница {index + 1}</div>}
     {frame && <>
       <PageCanvas frame={frame} cssWidth={v.cssWidth} />
-      <div className="layer" key={v.tool}>
+      {!v.draft && <div className="layer" key={v.tool}
+        onDoubleClick={e => { if ((e.target as Element).matches(".selection-layer")) void startAt(e, local, frame); }}>
+        {v.tool === "insert" && <InsertLayer viewer={local} frame={frame} />}
         {v.tool === "view" && <><SelectText viewer={local} /><Notes viewer={local} /></>}
-        {(v.tool === "text" || v.tool === "image") && <TextEditor viewer={local} isCurrent={isCurrent} />}
+        {(v.tool === "text" || v.tool === "image") && <TextEditor viewer={local} frame={frame} isCurrent={isCurrent} />}
         {(v.tool === "note" || v.tool === "highlight") && <DrawLayer viewer={local} />}
-      </div>
+      </div>}
     </>}
   </>;
 }

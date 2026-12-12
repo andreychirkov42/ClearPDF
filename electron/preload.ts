@@ -2,6 +2,8 @@ import { contextBridge, ipcRenderer } from "electron";
 import type { ClearPdfApi } from "../shared/contracts.js";
 
 const api: ClearPdfApi = {
+  draftChanged: (id, dirty) => ipcRenderer.send("document:draft", id, dirty),
+  themeChanged: theme => ipcRenderer.send("app:theme", theme),
   onInterruption(callback) {
     const listener = (_event: Electron.IpcRendererEvent, id: string) => callback(id);
     ipcRenderer.on("document:interrupted", listener);

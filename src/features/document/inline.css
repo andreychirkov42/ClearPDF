@@ -1,0 +1,121 @@
+@font-face {
+  font-family: "Clear Sans";
+  src: url("dejavu-fonts-ttf/ttf/DejaVuSans.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+}
+@font-face {
+  font-family: "Clear Sans";
+  src: url("dejavu-fonts-ttf/ttf/DejaVuSans-Oblique.ttf") format("truetype");
+  font-style: italic;
+  font-weight: 400;
+}
+@font-face {
+  font-family: "Clear Sans";
+  src: url("dejavu-fonts-ttf/ttf/DejaVuSans-Bold.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 700;
+}
+@font-face {
+  font-family: "Clear Sans";
+  src: url("dejavu-fonts-ttf/ttf/DejaVuSans-BoldOblique.ttf") format("truetype");
+  font-style: italic;
+  font-weight: 700;
+}
+@font-face {
+  font-family: "Clear Serif";
+  src: url("dejavu-fonts-ttf/ttf/DejaVuSerif.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+}
+@font-face {
+  font-family: "Clear Serif";
+  src: url("dejavu-fonts-ttf/ttf/DejaVuSerif-Italic.ttf") format("truetype");
+  font-style: italic;
+  font-weight: 400;
+}
+@font-face {
+  font-family: "Clear Serif";
+  src: url("dejavu-fonts-ttf/ttf/DejaVuSerif-Bold.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 700;
+}
+@font-face {
+  font-family: "Clear Serif";
+  src: url("dejavu-fonts-ttf/ttf/DejaVuSerif-BoldItalic.ttf") format("truetype");
+  font-style: italic;
+  font-weight: 700;
+}
+@font-face {
+  font-family: "Clear Mono";
+  src: url("dejavu-fonts-ttf/ttf/DejaVuSansMono.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+}
+@font-face {
+  font-family: "Clear Mono";
+  src: url("dejavu-fonts-ttf/ttf/DejaVuSansMono-Oblique.ttf") format("truetype");
+  font-style: italic;
+  font-weight: 400;
+}
+@font-face {
+  font-family: "Clear Mono";
+  src: url("dejavu-fonts-ttf/ttf/DejaVuSansMono-Bold.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 700;
+}
+@font-face {
+  font-family: "Clear Mono";
+  src: url("dejavu-fonts-ttf/ttf/DejaVuSansMono-BoldOblique.ttf") format("truetype");
+  font-style: italic;
+  font-weight: 700;
+}
+
+.application .format-bar { min-height: 51px; padding: 6px 16px; gap: 5px; }
+.format-bar .divider { margin: 0 5px; }
+.format-bar button { padding: 7px; }
+.format-bar .primary { padding: 8px 13px; }
+.font-tools { display: flex; padding: 0; gap: 3px; align-items: center; border: 0; min-width: 0; margin: 0; }
+.font-tools :is(select,input) {
+  font: inherit; background: var(--field); border: 1px solid var(--edge);
+  color: var(--ink); padding: 5px 7px; height: 32px; border-radius: 6px;
+}
+.font-tools select { max-width: 146px; }
+.font-tools input[type=number] { width: 68px; }
+.font-tools input[type=color] { cursor: pointer; padding: 3px; width: 34px; }
+.font-tools input::-webkit-color-swatch { border: 1px solid #9399a8; border-radius: 3px; }
+.font-tools :disabled { opacity: .48; }
+.application .type-hit { cursor: text; border: none; background: transparent; outline: 1px solid #2969f44f; }
+.application .type-hit:hover:enabled { outline: 2px solid #266ef5; background: #347bfa12; }
+.insert-layer { position: absolute; inset: 0; cursor: text; }
+.edit-mask { position: absolute; background: white; box-shadow: 0 0 0 1px white; }
+.inline-edit {
+  position: absolute; background: white; outline: 2px solid #2e74ff;
+  box-shadow: 0 2px 9px #0e439d21; z-index: 2; color-scheme: light;
+}
+.inline-edit textarea {
+  display: block; width: 100%; max-height: inherit; padding: 0; margin: 0;
+  font: inherit; line-height: inherit; text-align: inherit; color: inherit;
+  font-kerning: none; font-variant-ligatures: none; resize: none; caret-color: #2563eb;
+  border: none; outline: none; white-space: pre-wrap; overflow-wrap: anywhere;
+  border-radius: 0; background-color: white; overscroll-behavior: contain;
+}
+.inline-edit textarea::selection { background: #b7d4ff; color: #172541; }
+.resize-text {
+  position: absolute; right: -6px; top: 50%; transform: translateY(-50%);
+  height: 16px; width: 10px; border-radius: 4px; background: #296eff;
+  border: 2px solid white; box-shadow: 0 0 3px #14499f88; cursor: ew-resize; touch-action: none;
+}
+.application:has(.format-bar) .workspace { overflow: hidden; }
+@media (max-width: 940px) {
+  .application .format-bar { padding: 6px; gap: 2px; }
+  .font-tools { gap: 2px; }
+  .font-tools .divider { display: none; }
+  .font-tools select { max-width: 107px; }
+  .font-tools input[type=number] { width: 57px; }
+  .format-bar button { min-width: 30px; padding: 6px; }
+}
+@media (max-width: 760px) {
+  .application .format-bar { flex-wrap: wrap; }
+  .font-tools { flex-wrap: wrap; }
+}

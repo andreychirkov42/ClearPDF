@@ -18,11 +18,22 @@ function searchBindings(library: import("koffi").LibraryHandle) {
   };
 }
 
+function styleBindings(library: import("koffi").LibraryHandle) {
+  return {
+    pageRotation: library.func("int FPDFPage_GetRotation(void *page)"),
+    textFont: library.func("void *FPDFTextObj_GetFont(void *object)"),
+    baseName: library.func("size_t FPDFFont_GetBaseFontName(void *font, void *buffer, size_t length)"),
+    fontWeight: library.func("int FPDFFont_GetWeight(void *font)"),
+    fontAngle: library.func("int FPDFFont_GetItalicAngle(void *font, _Out_ int *angle)"),
+  };
+}
+
 export function loadPdfium(libraryPath: string) {
   const library = koffi.load(libraryPath);
   return {
     ...objectBindings(library),
     ...searchBindings(library),
+    ...styleBindings(library),
     objectMatrix: library.func("int FPDFPageObj_GetMatrix(void *object, void *matrix)"),
     setObjectMatrix: library.func("int FPDFPageObj_SetMatrix(void *object, const void *matrix)"),
     insertObject: library.func("int FPDFPage_InsertObjectAtIndex(void *page, void *object, size_t index)"),

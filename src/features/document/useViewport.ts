@@ -50,7 +50,7 @@ function useZoomWheel(root: React.RefObject<HTMLElement | null>, v: Viewer, sing
       if (!event.ctrlKey || !event.deltaY) return;
       event.preventDefault();
       const larger = event.deltaY < 0;
-      if (v.isBusy || !(larger ? v.canZoomIn : v.canZoomOut)) return;
+      if (v.draft || v.isBusy || !(larger ? v.canZoomIn : v.canZoomOut)) return;
       const sheet = event.target instanceof Element ? event.target.closest<HTMLElement>(".page-sheet") : null;
       const frame = node.getBoundingClientRect();
       if (sheet) {

@@ -1,7 +1,7 @@
 import { PDFDocument } from "pdf-lib";
 import { createImagePdf } from "../fixtures/images";
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTestPdf } from "../fixtures/document";
@@ -38,16 +38,18 @@ test.beforeEach(async () => {
   filePath = join(directory, "Договор.pdf");
   writeFileSync(filePath, createTestPdf());
   app = await electron.launch({
-    args: [".", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"],
+    args: [".", "--user-data-dir=" + join(directory, "profile"),
+      "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding"],
     env: { ...process.env, CLEARPDF_TEST_MODE: "1" },
   });
   page = await app.firstWindow();
+  await app.evaluate(({ dialog }) => { dialog.showMessageBoxSync = () => 1; });
   await expect(page.getByRole("heading", { name: "Откройте документ" })).toBeVisible();
 });
 
 test.afterEach(async () => {
   await app?.close();
-  rmSync(directory, { recursive: true, force: true });
+  rmSync(directory, { recursive: true, force: true, maxRetries: 5 });
 });
 
 test("opens PDFium pages, navigates and zooms through the normal controls", async () => {
@@ -144,12 +146,15 @@ test("edits a selected text object and opens the saved copy", async () => {
   expect(await toggle.evaluate(button => button.scrollWidth <= button.clientWidth &&
     button.scrollHeight <= button.clientHeight)).toBe(true);
   await firstObject("ClearPDF native test").click();
-  const field = page.getByRole("textbox", { name: "Текст фрагмента" });
+  const field = inlineField();
+  await expect(field).toHaveValue("ClearPDF native test");
+  await expect(page.locator(".format-bar")).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await field.fill("Invoice 2026");
   await app.evaluate(({ dialog }) => {
     dialog.showSaveDialog = async () => ({ canceled: true, filePath: "" });
   });
-  const save = page.getByRole("button", { name: "Сохранить копию" });
+  const save = page.locator(".format-bar").getByRole("button", { name: "Сохранить копию", exact: true });
   await save.click();
   await expect(field).toHaveValue("Invoice 2026");
   await app.evaluate(({ dialog }, path) => {
@@ -157,11 +162,124 @@ test("edits a selected text object and opens the saved copy", async () => {
   }, target);
   await save.click();
   await expect(page.locator(".document-title")).toHaveText("Договор 2026.pdf");
+  await expect(button("Просмотр")).toHaveAttribute("aria-pressed", "true");
+  await expect(field).toHaveCount(0);
   await expect(currentCanvas()).toBeVisible();
   await selectFile(target);
   await page.getByRole("button", { name: "Изменить текст" }).click();
   await expect(firstObject("Invoice 2026")).toBeVisible();
   await expect(firstObject("ClearPDF native test")).toHaveCount(0);
+});
+
+function inlineField() {
+  return page.locator("textarea[aria-label='Текст фрагмента']");
+}
+
+test("starts in dark mode with a fresh profile and switches theme without losing the open page", async () => {
+  const application = page.locator(".application");
+  await expect(application).toHaveAttribute("data-theme", "dark");
+  await selectFile(filePath);
+  await button("Следующая страница").click();
+  await expect(currentCanvas()).toHaveAttribute("aria-label", "Страница 2");
+  const background = () => page.locator("header").evaluate(node => getComputedStyle(node).backgroundColor);
+  const dark = await background();
+  await button("Светлая тема").click();
+  await expect(application).toHaveAttribute("data-theme", "light");
+  await expect.poll(background).not.toBe(dark);
+  await expect(currentCanvas()).toHaveAttribute("aria-label", "Страница 2");
+  await button("Тёмная тема").click();
+  await expect(application).toHaveAttribute("data-theme", "dark");
+  await expect.poll(background).toBe(dark);
+  await expect(currentCanvas()).toHaveAttribute("aria-label", "Страница 2");
+});
+
+test("double-clicks a line in reading mode and commits two lines with Ctrl+Enter", async () => {
+  const target = await setupSave();
+  await selectFile(filePath);
+  await expect(currentCanvas()).toBeVisible();
+  await expect(button("Просмотр")).toHaveAttribute("aria-pressed", "true");
+  const canvas = await currentCanvas().boundingBox();
+  if (!canvas) throw new Error("Не видна страница для правки текста");
+  // The fixture uses 20 pt Helvetica, starting 24 pt across and 120 pt up a 300 x 200 pt page.
+  await page.mouse.dblclick(canvas.x + canvas.width * 0.13, canvas.y + canvas.height * 0.365);
+  const field = inlineField();
+  await expect(field).toHaveValue("ClearPDF native test");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator(".format-bar")).toBeVisible();
+  await page.getByLabel("Шрифт", { exact: true }).selectOption("sans");
+  await field.fill("Первая");
+  await field.press("End");
+  await field.press("Enter");
+  await page.keyboard.insertText("Вторая");
+  await expect(field).toHaveValue("Первая\nВторая");
+  await expect(button("Отменить")).toBeDisabled();
+  await field.press("Control+Enter");
+  await expect(field).toHaveCount(0);
+  await expect(button("Завершить правку")).toHaveAttribute("aria-pressed", "true");
+  await expect(firstObject("Первая")).toBeVisible();
+  await expect(firstObject("Вторая")).toBeVisible();
+  await button("Сохранить PDF").click();
+  await expect(page.locator(".document-title")).toHaveText("Правки.pdf");
+  await selectFile(target);
+  await button("Изменить текст").click();
+  const first = firstObject("Первая");
+  const second = firstObject("Вторая");
+  await expect(first).toBeVisible();
+  await expect(second).toBeVisible();
+  await expect(firstObject("ClearPDF native test")).toHaveCount(0);
+  expect((await second.boundingBox())!.y).toBeGreaterThan((await first.boundingBox())!.y);
+  await first.click();
+  await page.getByLabel("Область правки", { exact: true }).selectOption("paragraph");
+  await expect(field).toHaveValue("Первая\nВторая");
+  await field.fill("День\nНочь");
+  await button("Применить").click();
+  await expect(firstObject("День")).toBeVisible();
+  await expect(firstObject("Ночь")).toBeVisible();
+  await expect(first).toHaveCount(0);
+  await expect(second).toHaveCount(0);
+  expect(readFileSync(filePath).equals(createTestPdf())).toBe(true);
+});
+
+test("inserts formatted text on the page and retains the original text after export", async () => {
+  const target = await setupSave();
+  await selectFile(filePath);
+  await expect(currentCanvas()).toBeVisible();
+  const add = button("Добавить текст");
+  await expect(add).toBeVisible();
+  await add.click();
+  const layer = firstSheet().locator(".insert-layer");
+  await layer.click({ position: { x: 110, y: 340 } });
+  const field = inlineField();
+  await expect(field).toBeVisible();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await field.fill("Вставка");
+  const bar = page.locator(".format-bar");
+  await bar.getByLabel("Шрифт", { exact: true }).selectOption("sans");
+  await bar.getByLabel("Размер шрифта").fill("16");
+  await bar.getByLabel("Цвет текста").fill("#0044ee");
+  for (const style of ["Полужирный", "Курсив"]) {
+    await button(style).click();
+    await expect(button(style)).toHaveAttribute("aria-pressed", "true");
+  }
+  await button("Применить").click();
+  await expect(field).toHaveCount(0);
+  await expect(firstObject("Вставка")).toBeVisible();
+  await expect(firstObject("ClearPDF native test")).toBeVisible();
+  await button("Сохранить PDF").click();
+  await expect(page.locator(".document-title")).toHaveText("Правки.pdf");
+  await selectFile(target);
+  await button("Изменить текст").click();
+  await expect(firstObject("ClearPDF native test")).toBeVisible();
+  await expect(firstObject("Вставка")).toBeVisible();
+  const hasBlueText = await currentCanvas().evaluate((canvas: HTMLCanvasElement) => {
+    const pixels = canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height).data;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i] < 40 && pixels[i + 1] < 110 && pixels[i + 2] > 200) return true;
+    }
+    return false;
+  });
+  expect(hasBlueText).toBe(true);
+  expect(readFileSync(filePath).equals(createTestPdf())).toBe(true);
 });
 
 function button(name: string) {
@@ -184,7 +302,7 @@ test("applies multiple changes and preserves a Cyrillic note and text in the exp
   await button("Изменить текст").click();
   await firstObject("ClearPDF native test").click();
   await page.getByLabel("Текст фрагмента").fill("Москва");
-  await page.getByLabel(/DejaVu Sans/).check();
+  await page.getByLabel("Шрифт", { exact: true }).selectOption("sans");
   await button("Применить").click();
   await button("Отменить").click();
   await button("Повторить").click();
@@ -266,4 +384,38 @@ test("recovers applied edits when PDFium exits and finds the edited text", async
   await button("Далее").click();
   await expect(firstSheet().locator(".match")).toBeVisible();
   await expect(currentCanvas()).toHaveAttribute("aria-label", "Страница 1");
+});
+
+test("wraps a longer edit at word boundaries without requiring Enter and undoes the block", async () => {
+  await selectFile(filePath);
+  await button("Изменить текст").click();
+  await firstObject("ClearPDF native test").click();
+  const content = "A longer line of text with more words";
+  await inlineField().fill(content);
+  await button("Применить").click();
+  await expect(inlineField()).toHaveCount(0);
+  const hits = firstSheet().locator(".type-hit");
+  await expect.poll(() => hits.count()).toBeGreaterThan(1);
+  const lines = await hits.evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-label")));
+  expect(lines.join(" ")).toBe(content);
+  await button("Отменить").click();
+  await button("Изменить текст").click();
+  await expect(firstObject("ClearPDF native test")).toBeVisible();
+});
+
+test("ignores Ctrl+S on an unchanged multi-object line", async () => {
+  writeFileSync(filePath, createTestPdf("BT /F1 14 Tf 24 120 Td (One) Tj ET BT /F1 14 Tf 54 120 Td (Two) Tj ET"));
+  await setupSave();
+  await selectFile(filePath);
+  await button("Изменить текст").click();
+  await firstObject("One").click();
+  const field = inlineField();
+  await expect(field).toHaveValue("One Two");
+  await expect(page.locator(".format-bar").getByRole("button", { name: "Сохранить копию" })).toBeDisabled();
+  await field.press("Control+s");
+  await field.press("Escape");
+  await expect(field).toHaveCount(0);
+  await expect(page.locator(".document-title")).toHaveText("Договор.pdf");
+  await expect(firstObject("One")).toBeVisible();
+  await expect(firstObject("Two")).toBeVisible();
 });
