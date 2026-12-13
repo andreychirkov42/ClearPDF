@@ -76,6 +76,10 @@ export class PdfDocument {
     }
   }
 
+  get sourceIdentity() {
+    return this.current?.source.identity;
+  }
+
   snapshot(): DocumentSnapshot | undefined {
     const doc = this.current;
     if (!doc?.bytes) return undefined;

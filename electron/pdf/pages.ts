@@ -1,3 +1,4 @@
+import { logFailure } from "../diagnostics.js";
 import {
   degrees, EncryptedPDFError, PDFArray, PDFDict, PDFDocument, PDFName, PDFPageLeaf, PDFRef, PDFStream,
 } from "pdf-lib";
@@ -166,7 +167,7 @@ export async function editPages(bytes: Uint8Array, edit: PageEdit): Promise<Buff
         (error instanceof Error && error.message === new EncryptedPDFError().message)) {
       throw new PageError(PROTECTED);
     }
-    process.stderr.write(`PDF page operation failed: ${String(error)}\n`);
+    logFailure("PDF page operation failed", error);
     throw new PageError("Не удалось обработать страницы. Проверьте целостность PDF.");
   }
 }

@@ -1,3 +1,5 @@
+import { pdfiumPath } from "./native.js";
+import { logFailure } from "./diagnostics.js";
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme } from "electron";
 import { extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -45,7 +47,7 @@ function mutate(action: (parent: BrowserWindow, input: unknown, direction: unkno
       }
       return result;
     } catch (error) {
-      process.stderr.write(`Document operation failed: ${String(error)}\n`);
+      logFailure("Document operation failed", error);
       return { ok: false, error: "Не удалось выполнить действие. Проверьте выбранный файл." };
     } finally {
       isBusy = false;
@@ -127,7 +129,8 @@ function selection(event: Electron.IpcMainInvokeEvent, id: unknown, index: unkno
   assertTrustedSender(event);
   if (!activeDocument || id !== activeDocument.id || typeof index !== "number" || !Number.isInteger(index) ||
       index < 0 || index >= activeDocument.pageCount || !isPoint(from) || !isPoint(to)) return invalid;
-  return pdf.request({ type: "selection", documentId: id, pageIndex: index, from, to });
+  return pdf.request({ type: "selection", documentId: id, pageIndex: index,
+    from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y } });
 }
 
 const MAX_QUERY = 2048;
@@ -187,20 +190,21 @@ function createWindow(): void {
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   window.once("ready-to-show", () => {
     if (process.env.CLEARPDF_TEST_MODE !== "1") window?.show();
+    else if (app.isPackaged) process.stdout.write("ClearPDF ready\n");
   });
   window.on("close", event => {
     if (window && (isBusy || !confirmDiscard(window))) event.preventDefault();
   });
   window.on("closed", () => { window = null; });
   window.loadFile(entryPath).catch((error: unknown) => {
-    process.stderr.write(`Application load failed: ${String(error)}\n`);
+    logFailure("Application load failed", error);
     app.quit();
   });
 }
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
-  pdf = new PdfClient(join(app.getAppPath(), "vendor/pdfium/bin/pdfium.dll"), () => {
+  pdf = new PdfClient(pdfiumPath(app.getAppPath(), app.isPackaged), () => {
     if (!activeDocument || !window) return;
     activeDocument = { ...activeDocument, canUndo: false, canRedo: false };
     window.webContents.send("document:interrupted", activeDocument.id);
@@ -218,6 +222,10 @@ app.whenReady().then(() => {
   ipcMain.handle("document:dimensions", dimensions);
   ipcMain.handle("document:find", find);
   ipcMain.handle("document:render", renderPage);
+  ipcMain.on("document:cancel-preview", (event, id: unknown) => {
+    if (event.sender !== window?.webContents || event.senderFrame?.url !== entryUrl) return;
+    if (typeof id === "string" && id === activeDocument?.id) pdf.cancelPreview(id);
+  });
   ipcMain.on("document:draft", (event, id, dirty) => {
     if (event.sender !== window?.webContents || event.senderFrame?.url !== entryUrl) return;
     if (id === activeDocument?.id && typeof dirty === "boolean") hasDraft = dirty;
@@ -231,8 +239,11 @@ app.whenReady().then(() => {
   nativeTheme.themeSource = "dark";
   createWindow();
 }).catch((error: unknown) => {
-  process.stderr.write(`Application startup failed: ${String(error)}\n`);
-  app.quit();
+  logFailure("Application startup failed", error);
+  if (process.env.CLEARPDF_TEST_MODE !== "1") {
+    dialog.showErrorBox("ClearPDF", "Не удалось запустить приложение. Распакуйте полную сборку заново.");
+  }
+  app.exit(1);
 });
 
 app.on("window-all-closed", () => app.quit());

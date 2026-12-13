@@ -1,3 +1,4 @@
+import { logFailure } from "../diagnostics.js";
 import { PdfDocument } from "./document.js";
 import type { WorkerCommand, WorkerRequest, WorkerResponse } from "./protocol.js";
 
@@ -28,6 +29,16 @@ function execute(command: WorkerCommand) {
   }
 }
 
+function reply(build: () => WorkerResponse) {
+  try {
+    port.postMessage(build());
+  } catch (error) {
+    // A committed revision may now differ from the last snapshot acknowledged by the client.
+    logFailure("PDFium response delivery failed", error);
+    process.exit(1);
+  }
+}
+
 let isBusy = false;
 let hasOpenedDocument = false;
 port.on("message", (event: { data: WorkerRequest }) => {
@@ -36,14 +47,18 @@ port.on("message", (event: { data: WorkerRequest }) => {
   const success = (value: unknown) => {
     if (data.command.type === "open") hasOpenedDocument = true;
     const isChange = ["apply", "history", "export", "save"].includes(data.command.type);
-    const backup = isChange ? { snapshot: document.snapshot() } : {};
-    port.postMessage({ id: data.id, result: { ok: true, value }, ...backup } satisfies WorkerResponse);
+    reply(() => ({
+      id: data.id, result: { ok: true, value },
+      ...(isChange && { snapshot: document.snapshot() }),
+      ...(data.command.type === "open" && { identity: document.sourceIdentity }),
+    }));
   };
   const failure = (error: unknown) => {
-    process.stderr.write(`PDFium operation failed: ${String(error)}\n`);
+    logFailure("PDFium operation failed", error);
     const message = error instanceof Error && !("code" in error) &&
+      /^[А-ЯЁ][^\\/\r\n]*$/u.test(error.message) &&
       (error.constructor === Error || error instanceof PageError) ? error.message : "Не удалось обработать PDF.";
-    port.postMessage({ id: data.id, result: { ok: false, error: message } } satisfies WorkerResponse);
+    reply(() => ({ id: data.id, result: { ok: false, error: message } }));
   };
   try {
     if (isBusy) throw new Error("Дождитесь окончания обработки документа.");

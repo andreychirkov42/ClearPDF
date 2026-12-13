@@ -1,3 +1,5 @@
+import { logFailure } from "../diagnostics.js";
+import { publishWindowsCopy } from "./windows-copy.js";
 import { randomUUID } from "node:crypto";
 import { openSync, closeSync, linkSync, unlinkSync, fsyncSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -23,7 +25,7 @@ export function serialize(api: PdfiumApi, handle: unknown): Buffer {
       parts.push(Buffer.from(koffi.decode(data, "uint8_t", length) as Uint8Array));
       return 1;
     } catch (error) {
-      process.stderr.write(`PDF write callback failed: ${String(error)}\n`);
+      logFailure("PDF write callback failed", error);
       hasFailed = true;
       return 0;
     }
@@ -43,6 +45,7 @@ export function publishCopy(path: string, bytes: Buffer) {
   const temporary = join(dirname(path), `.clearpdf-${randomUUID()}.tmp`);
   let hasCreatedFile = false;
   try {
+    if (process.platform === "win32") return publishWindowsCopy(temporary, path, bytes);
     const fd = openSync(temporary, "wx");
     hasCreatedFile = true;
     try {
@@ -54,7 +57,7 @@ export function publishCopy(path: string, bytes: Buffer) {
     // Creating a link publishes a complete file exclusively, even if a target appeared meanwhile.
     linkSync(temporary, path);
   } catch (error) {
-    process.stderr.write(`PDF copy failed: ${String(error)}\n`);
+    logFailure("PDF copy failed", error);
     if (error instanceof Error && "code" in error && error.code === "EEXIST") {
       throw new Error("Файл с таким именем уже существует. Выберите новое имя копии.");
     }
@@ -64,7 +67,7 @@ export function publishCopy(path: string, bytes: Buffer) {
       if (hasCreatedFile) unlinkSync(temporary);
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) {
-        process.stderr.write(`PDF temporary file cleanup failed: ${String(error)}\n`);
+        logFailure("PDF temporary file cleanup failed", error);
       }
     }
   }

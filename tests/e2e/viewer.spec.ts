@@ -1,7 +1,7 @@
 import { PDFDocument } from "pdf-lib";
 import { createImagePdf } from "../fixtures/images";
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from "@playwright/test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTestPdf } from "../fixtures/document";
@@ -119,7 +119,9 @@ test("reopens a document after the PDFium worker crashes", async () => {
   await expect(currentCanvas()).toHaveAttribute("aria-label", "Страница 2");
 });
 
-test("does not display the previous page when a new page cannot be rendered", async () => {
+for (const changed of [false, true]) test(changed
+  ? "does not display a stale page if the PDF changed after the crash"
+  : "recovers the original from disk after a crash without opening the dialog", async () => {
   const document = await PDFDocument.load(createTestPdf());
   const pageCount = 40;
   while (document.getPageCount() < pageCount) document.addPage();
@@ -134,7 +136,12 @@ test("does not display the previous page when a new page cannot be rendered", as
     if (!worker) throw new Error("PDFium worker not found");
     process.kill(worker.pid);
   });
+  if (changed) appendFileSync(filePath, "\n% updated\n");
   await page.keyboard.press("End");
+  if (!changed) {
+    await expect(currentCanvas()).toHaveAttribute("aria-label", "Страница 40");
+    return;
+  }
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(page.locator(".workspace canvas")).toHaveCount(0);
 });

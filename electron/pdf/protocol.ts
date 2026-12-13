@@ -25,7 +25,10 @@ export interface WorkerRequest {
   readonly snapshot?: DocumentSnapshot;
 }
 
+export type SourceIdentity = Pick<import("node:fs").BigIntStats, "dev" | "ino" | "size" | "mtimeNs" | "ctimeNs">;
+
 export interface WorkerResponse {
+  readonly identity?: SourceIdentity;
   readonly id: number;
   readonly result: Result<unknown>;
   readonly snapshot?: DocumentSnapshot;

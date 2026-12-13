@@ -34,10 +34,17 @@ async function prepareEdit(draft: Draft, model: Model) {
 
 async function inspect(edit: TextEdit, signal: AbortSignal) {
   signal.throwIfAborted();
-  const result = await window.clearPdf!.previewText(edit);
-  signal.throwIfAborted();
-  if (!result.ok) throw new PreviewError(result.error);
-  return result.value;
+  const api = window.clearPdf!;
+  const cancel = () => api.cancelPreview(edit.documentId);
+  signal.addEventListener("abort", cancel, { once: true });
+  try {
+    const result = await api.previewText(edit);
+    signal.throwIfAborted();
+    if (!result.ok) throw new PreviewError(result.error);
+    return result.value;
+  } finally {
+    signal.removeEventListener("abort", cancel);
+  }
 }
 
 function tester(draft: Draft, signal: AbortSignal): Check {

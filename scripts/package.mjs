@@ -1,3 +1,8 @@
+import { createPackageWithOptions } from "@electron/asar";
+import { flipFuses, FuseVersion, FuseV1Options as Fuse } from "@electron/fuses";
+import { NtExecutable, NtExecutableResource } from "resedit";
+import { archiveHash, verifyPackage } from "./verify-package.mjs";
+import { nativeManifest } from "../dist-electron/electron/native.js";
 import { createHash } from "node:crypto";
 import { createReadStream, lstatSync } from "node:fs";
 import {
@@ -42,7 +47,7 @@ async function copyPackage(appDir, path, entry) {
 }
 
 async function copyResources(target) {
-  const appDir = join(target, "resources/app");
+  const appDir = join(dirname(target), "payload");
   const runtime = join(project, "node_modules/electron/dist");
   const version = (await readFile(join(runtime, "version"), "utf8")).trim();
   if (version !== lock.packages["node_modules/electron"].version) {
@@ -71,11 +76,36 @@ async function copyResources(target) {
     await copyPackage(appDir, path, entry);
   }
   const required = [
-    main, "dist/index.html", "dist-electron/electron/pdf/worker.js",
+    main, "dist/index.html", "dist-electron/electron/pdf/worker-entry.js", "dist-electron/electron/pdf/worker.js",
     "node_modules/@koromix/koffi-win32-x64/win32_x64/koffi.node",
     "node_modules/dejavu-fonts-ttf/ttf/DejaVuSans.ttf", "node_modules/dejavu-fonts-ttf/LICENSE",
   ];
   for (const path of required) await access(join(appDir, path));
+  await writeFile(join(appDir, "native.json"), nativeManifest(appDir));
+  const archive = join(target, "resources/app.asar");
+  await createPackageWithOptions(appDir, archive, { unpack: "*.{node,dll}" });
+  await protectExecutable(join(target, "ClearPDF.exe"), archiveHash(archive));
+  await verifyPackage(target);
+}
+
+async function protectExecutable(path, value) {
+  const exe = NtExecutable.from(await readFile(path), { ignoreCert: true });
+  const resources = NtExecutableResource.from(exe);
+  const entry = { file: "resources\\app.asar", alg: "sha256", value };
+  resources.entries.push({
+    type: "INTEGRITY", id: "ELECTRONASAR", lang: 1033, codepage: 65001,
+    bin: new TextEncoder().encode(JSON.stringify([entry])).buffer,
+  });
+  resources.outputResource(exe);
+  await writeFile(path, new Uint8Array(exe.generate()));
+  await flipFuses(path, {
+    version: FuseVersion.V1,
+    [Fuse.OnlyLoadAppFromAsar]: true,
+    [Fuse.EnableEmbeddedAsarIntegrityValidation]: true,
+    [Fuse.RunAsNode]: false,
+    [Fuse.EnableNodeOptionsEnvironmentVariable]: false,
+    [Fuse.EnableNodeCliInspectArguments]: false,
+  });
 }
 
 async function fingerprint(root) {

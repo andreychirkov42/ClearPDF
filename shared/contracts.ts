@@ -33,6 +33,7 @@ export interface ClearPdfApi {
   find(id: string, pageIndex: number, query: string, start: number): Promise<Result<SearchHit | null>>;
   images(id: string, index: number): Promise<Result<readonly ImageObject[]>>;
   textObjects(documentId: string, pageIndex: number): Promise<Result<readonly TextObject[]>>;
+  cancelPreview(documentId: string): void;
   previewText(edit: TextEdit): Promise<Result<TextPreview>>;
   saveEdit(edit: TextEdit): Promise<Result<SessionInfo | null>>;
   openDocument(): Promise<Result<SessionInfo | null>>;
@@ -112,9 +113,19 @@ export const MAX_FRAGMENTS = 128;
 export const MIN_FONT = 4;
 export const MAX_FONT = 216;
 
+function onlyFields(value: object, fields: readonly string[]) {
+  return Object.getPrototypeOf(value) === Object.prototype && Object.keys(value).every(key => fields.includes(key));
+}
+
+const textFields = ["index", "text", "format", "substitute"];
+const boxFields = ["x", "y", "width", "height"];
+
 function validFormat(value: TextFormat, index: number, text: string) {
   if (!value || typeof value !== "object" || !Array.isArray(value.indices)) return false;
+  if (!onlyFields(value, ["indices", "family", "color", "size", "bold", "italic", "align",
+    "lineHeight", "width", "origin", "flow"])) return false;
   const { indices, family, color, size, bold, italic, align, lineHeight, width, origin } = value;
+  if (indices.length > MAX_FRAGMENTS || Object.keys(indices).length !== indices.length) return false;
   if (value.flow !== undefined && (origin !== undefined ||
       (value.flow !== "auto" && value.flow !== "column"))) return false;
   if (!["sans", "serif", "mono"].includes(family) || !["left", "center", "right"].includes(align) ||
@@ -126,14 +137,16 @@ function validFormat(value: TextFormat, index: number, text: string) {
       /[\x00-\x09\x0b-\x1f\x7f\u2028\u2029]/u.test(text)) return false;
   const lines = text.split("\n");
   if (lines.length > MAX_LINES || lines.some(line => line.length > MAX_TEXT_LENGTH)) return false;
-  if (origin !== undefined) return !!origin && isPosition(origin.x) && isPosition(origin.y) &&
+  if (origin !== undefined) return !!origin && onlyFields(origin, ["x", "y"]) && isPosition(origin.x) && isPosition(origin.y) &&
     origin.x + width <= 1 + Number.EPSILON && index === 0 && !indices.length && !!text.trim();
-  return indices.length <= MAX_FRAGMENTS && indices[0] === index &&
+  return indices[0] === index &&
     new Set(indices).size === indices.length && Array.from(indices).every(i => Number.isSafeInteger(i) && i >= 0);
 }
 
 export function isTextEdit(value: unknown): value is TextEdit {
   if (!value || typeof value !== "object") return false;
+  if (!onlyFields(value, ["documentId", "pageIndex", "kind", ...textFields]) ||
+      ("kind" in value && value.kind !== "text")) return false;
   const edit = value as Partial<TextEdit>;
   if (!(typeof edit.documentId === "string" && edit.documentId.length > 0 && edit.documentId.length <= 64 &&
     Number.isSafeInteger(edit.pageIndex) && Number(edit.pageIndex) >= 0 &&
@@ -194,23 +207,26 @@ function isBox(box: Box) {
 
 export function isEditRequest(value: unknown): value is EditRequest {
   if (!value || typeof value !== "object") return false;
+  if (!onlyFields(value, ["documentId", "pageIndex", "change"])) return false;
   const { documentId, pageIndex, change } = value as EditRequest;
   if (typeof documentId !== "string" || !documentId || documentId.length > 64 ||
     !Number.isSafeInteger(pageIndex) || pageIndex < 0 || !change || typeof change !== "object") return false;
   switch (change.kind) {
     case "pages":
-      return change.pageIndex === pageIndex && !("extra" in change) &&
+      return onlyFields(change, ["kind", "action", "pageIndex", "target"]) && change.pageIndex === pageIndex &&
+        (change.target === undefined || Number.isSafeInteger(change.target)) &&
         ["rotate", "delete", "move", "extract", "append"].includes(change.action) &&
         (change.action !== "move" || (Number.isSafeInteger(change.target) && Number(change.target) >= 0));
     case "image":
-      return !("pixels" in change || "pixelWidth" in change || "pixelHeight" in change) &&
+      return onlyFields(change, ["kind", "index", "action", ...boxFields]) &&
         Number.isSafeInteger(change.index) && change.index >= 0 && isBox(change) &&
         ["delete", "replace", "move"].includes(change.action);
-    case "text": return isTextEdit({ ...change, documentId, pageIndex });
+    case "text": return onlyFields(change, ["kind", ...textFields]) && isTextEdit({ ...change, documentId, pageIndex });
     case "note":
-      return isPosition(change.x) && isPosition(change.y) && typeof change.text === "string" &&
+      return onlyFields(change, ["kind", "x", "y", "text"]) &&
+        isPosition(change.x) && isPosition(change.y) && typeof change.text === "string" &&
         !!change.text.trim() && change.text.length <= MAX_TEXT_LENGTH && !change.text.includes("\0");
-    case "highlight": return isBox(change);
+    case "highlight": return onlyFields(change, ["kind", ...boxFields]) && isBox(change);
     default: return false;
   }
 }

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   open: vi.fn(),
+  identity: vi.fn(),
   render: vi.fn(),
   dimensions: vi.fn(),
   selection: vi.fn(),
@@ -17,6 +18,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../electron/pdf/document", () => ({
   PdfDocument: class {
     open = mocks.open;
+    get sourceIdentity() { return mocks.identity(); }
     render = mocks.render;
     dimensions = mocks.dimensions;
     selection = mocks.selection;
@@ -130,6 +132,37 @@ describe("PDFium worker dispatch", () => {
     port.emit("message", { data: { id: 4, command: selection } });
     expect(mocks.selection).toHaveBeenLastCalledWith("test", 2, from, to);
     expect(port.postMessage).toHaveBeenLastCalledWith({ id: 4, result: { ok: true, value: null } });
+  });
+
+  it("keeps the file identity outside renderer data", async () => {
+    const port = Object.assign(new EventEmitter(), { postMessage: vi.fn() });
+    Object.defineProperty(process, "parentPort", { value: port, configurable: true });
+    process.argv = ["node", "worker", "pdfium.dll"];
+    await import("../../electron/pdf/worker");
+    const identity = { size: 12n, dev: 1n, ino: 2n, mtimeNs: 4n, ctimeNs: 3n };
+    mocks.identity.mockReturnValueOnce(identity);
+    mocks.open.mockReturnValueOnce({ id: "doc" });
+    port.emit("message", { data: { id: 1, command: { type: "open", path: "test.pdf" } } });
+    expect(port.postMessage).toHaveBeenLastCalledWith({
+      id: 1, result: { ok: true, value: { id: "doc" } }, identity,
+    });
+  });
+
+  it("exits instead of serving a revision the client never received", async () => {
+    const port = Object.assign(new EventEmitter(), { postMessage: vi.fn() });
+    Object.defineProperty(process, "parentPort", { value: port, configurable: true });
+    process.argv = ["node", "worker", "pdfium.dll"];
+    await import("../../electron/pdf/worker");
+    const exit = vi.spyOn(process, "exit").mockImplementation(() => undefined as never);
+    try {
+      mocks.saveEdit.mockReturnValueOnce({ id: "new" });
+      port.postMessage.mockImplementationOnce(() => { throw new Error("Cannot clone"); });
+      port.emit("message", { data: { id: 3, command: { type: "save", edit: {}, path: "copy.pdf" } } });
+      expect(exit).toHaveBeenCalledWith(1);
+      expect(port.postMessage).toHaveBeenCalledOnce();
+    } finally {
+      exit.mockRestore();
+    }
   });
 
   it("requires a parent port and a library path", async () => {

@@ -1,3 +1,5 @@
+import type { SourceIdentity } from "./protocol.js";
+import { logFailure } from "../diagnostics.js";
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import koffi from "koffi";
 import type { PdfiumApi } from "./bindings.js";
@@ -10,6 +12,7 @@ const accessPointer = koffi.pointer(accessType);
 
 export interface PdfSource {
   readonly size: number;
+  readonly identity?: SourceIdentity;
   load(api: PdfiumApi): unknown;
   check(): void;
   readAll(): Buffer;
@@ -43,7 +46,7 @@ function blockReader(fd: number, size: number) {
       return 1;
     } catch (error) {
       failed = true;
-      process.stderr.write(`PDF block read failed: ${String(error)}\n`);
+      logFailure("PDF block read failed", error);
       return 0;
     }
   }
@@ -55,25 +58,28 @@ export function openSource(filePath: string): PdfSource {
   try {
     const fd = openSync(filePath, "r");
     descriptor = fd;
-    const initial = fstatSync(fd);
+    const initial = fstatSync(fd, { bigint: true });
+    const { dev, ino, size, mtimeNs, ctimeNs } = initial;
     if (!initial.isFile() || initial.size > MAX_FILE_BYTES) {
       throw new Error("Выберите PDF размером до 256 МБ для этой версии приложения.");
     }
-    const reader = blockReader(fd, initial.size);
+    const length = Number(size);
+    const reader = blockReader(fd, length);
     const callback = koffi.register(reader.read, blockType);
-    const access = { length: initial.size, read: callback, context: null };
+    const access = { length, read: callback, context: null };
     return {
-      size: initial.size,
+      size: length,
+      identity: { dev, ino, size, mtimeNs, ctimeNs },
       load: api => api.loadCustom(koffi.as(access, accessPointer), null),
       check() {
-        const stats = fstatSync(fd);
-        if (reader.hasFailed() || stats.mtimeMs !== initial.mtimeMs || stats.size !== initial.size) {
+        const stats = fstatSync(fd, { bigint: true });
+        if (reader.hasFailed() || stats.mtimeNs !== mtimeNs || stats.size !== size) {
           throw new Error("Файл изменился или недоступен. Откройте его повторно.");
         }
       },
       readAll() {
         this.check();
-        const bytes = Buffer.alloc(initial.size);
+        const bytes = Buffer.alloc(length);
         let offset = 0;
         while (offset < bytes.length) {
           const count = readSync(fd, bytes, offset, bytes.length - offset, offset);
@@ -88,14 +94,14 @@ export function openSource(filePath: string): PdfSource {
         try {
           closeSync(fd);
         } catch (error) {
-          process.stderr.write(`PDF source close failed: ${String(error)}\n`);
+          logFailure("PDF source close failed", error);
         }
       },
     };
   } catch (error) {
     if (descriptor !== undefined) closeSync(descriptor);
     if (error instanceof Error && "code" in error) {
-      process.stderr.write(`PDF file read failed: ${String(error)}\n`);
+      logFailure("PDF file read failed", error);
       throw new Error("Не удалось прочитать файл. Проверьте, что он доступен и у вас есть права на чтение.");
     }
     throw error;
