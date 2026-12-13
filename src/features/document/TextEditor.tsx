@@ -1,5 +1,6 @@
-import { useEffect, useState, type ReactNode, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type MouseEvent } from "react";
 import type { Box, ImageObject, PageFrame, TextObject } from "../../../shared/contracts";
+import { textAt } from "./caret";
 import type { Viewer } from "./useDocument";
 
 export function position(box: Box) {
@@ -17,8 +18,29 @@ function locate(event: MouseEvent) {
   return { sheet, x, y };
 }
 
+const SAMPLE_MARGIN = 2;
+const PIXEL_BYTES = 4;
+const SAMPLE_POSITIONS = [0.2, 0.5, 0.8];
+
+function backgroundAt({ width, height, pixels }: PageFrame, box: Box) {
+  const colors = new Map<string, number>();
+  const top = Math.floor(box.y * height) - SAMPLE_MARGIN;
+  const bottom = Math.ceil((box.y + box.height) * height) + SAMPLE_MARGIN;
+  for (const fraction of SAMPLE_POSITIONS) {
+    const x = Math.floor((box.x + box.width * fraction) * width);
+    if (x < 0 || x >= width) continue;
+    for (const y of [top, bottom]) {
+      if (y < 0 || y >= height) continue;
+      const offset = (y * width + x) * PIXEL_BYTES;
+      const color = `rgb(${pixels[offset]}, ${pixels[offset + 1]}, ${pixels[offset + 2]})`;
+      colors.set(color, (colors.get(color) ?? 0) + 1);
+    }
+  }
+  return [...colors].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "white";
+}
+
 function draftBase(frame: PageFrame, sheet: HTMLElement) {
-  return { id: frame.documentId, pageIndex: frame.pageIndex, sheet,
+  return { id: frame.documentId, pageIndex: frame.pageIndex, sheet, background: (box: Box) => backgroundAt(frame, box),
     pageWidth: frame.pageWidth ?? frame.width, pageHeight: frame.pageHeight ?? frame.height };
 }
 
@@ -29,8 +51,7 @@ export async function startAt(event: MouseEvent, v: Viewer, frame: PageFrame) {
     const result = await window.clearPdf!.textObjects(frame.documentId, frame.pageIndex);
     if (!sheet.isConnected || !sheet.querySelector(".selection-layer")) return;
     if (!result.ok) return v.setError(result.error);
-    const target = result.value.find(item => x >= item.x && x <= item.x + item.width &&
-      y >= item.y && y <= item.y + item.height);
+    const target = textAt(result.value, { x, y });
     if (!target) return;
     v.begin({ ...draftBase(frame, sheet), target, items: result.value, offset: (x - target.x) / target.width });
   } catch {
@@ -49,6 +70,7 @@ export function TextEditor({ viewer: v, frame, isCurrent }: Props & { isCurrent:
   type Item = TextObject | ImageObject;
   const [items, setItems] = useState<readonly Item[] | null>(null);
   const [selected, select] = useState<ImageObject | null>(null);
+  const host = useRef<HTMLDivElement>(null);
   const isText = v.tool === "text";
   const id = v.document!.id;
   useEffect(() => {
@@ -61,6 +83,16 @@ export function TextEditor({ viewer: v, frame, isCurrent }: Props & { isCurrent:
     }).catch(() => { if (!isCancelled) v.setError("Не удалось получить объекты страницы."); });
     return () => { isCancelled = true; };
   }, [id, v.pageIndex, isText, v.setError]);
+  useLayoutEffect(() => {
+    const point = v.pendingCaret;
+    if (!isText || !point || point.pageIndex !== frame.pageIndex || !items || v.isBusy) return;
+    const sheet = host.current?.closest<HTMLElement>(".page-sheet");
+    const texts = items as readonly TextObject[];
+    const target = textAt(texts, point);
+    v.queueCaret(null);
+    if (!sheet || !target) return;
+    v.begin({ ...draftBase(frame, sheet), target, items: texts, offset: (point.x - target.x) / target.width });
+  }, [v, isText, items, frame]);
   const close = () => { select(null); v.setError(null); };
   function edit(event: MouseEvent, item: Item) {
     if (!("text" in item)) return select(item);
@@ -68,14 +100,14 @@ export function TextEditor({ viewer: v, frame, isCurrent }: Props & { isCurrent:
     const offset = event.detail ? (x - item.x) / item.width : 1;
     v.begin({ ...draftBase(frame, sheet), target: item, items: items as TextObject[], offset });
   }
-  return <>
+  return <div ref={host}>
     {items?.map((item, index) => <button key={item.index} className={isText ? "hit type-hit" : "hit"}
       aria-label={"text" in item ? item.text : "Изображение " + (index + 1)}
       style={position(item)} onClick={event => edit(event, item)} disabled={v.isBusy} />)}
     {isCurrent && items && !items.length && <div className="hint">{isText ?
       "Нет доступных фрагментов текста. Возможно, это скан." : "Нет доступных изображений"}</div>}
     {selected && <ImageDialog viewer={v} item={selected} close={close} />}
-  </>;
+  </div>;
 }
 
 type DialogProps = { viewer: Viewer; close: () => void };

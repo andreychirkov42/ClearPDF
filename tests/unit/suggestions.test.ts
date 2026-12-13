@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { findSize, suggestFont, type Check } from "../../src/features/document/suggestions";
+import { findSize, restyle, suggestFont, type Check } from "../../src/features/document/suggestions";
 import type { Model } from "../../src/features/document/draft";
 
 const model: Model = {
@@ -73,4 +73,14 @@ it("leaves a visible gap when a larger valid size is too close to the next line"
     ? { kind: "overflow" } : { kind: "ok", tight: m.format.size > 11.5 });
   expect(match?.format.size).toBe(11.5);
   expect(await findSize(model, async () => ({ kind: "ok", tight: true }))).toBeUndefined();
+});
+
+it("restores unchanged layout unless a replacement face was explicitly chosen", () => {
+  const source = { ...model, sourceFormat: model.format };
+  const wider = restyle(source, { bold: !model.format.bold, width: 0.65 });
+  expect(wider.changed).toBe(true);
+  expect(restyle(wider, { bold: model.format.bold }).changed).toBe(true);
+  expect(restyle(wider, { bold: model.format.bold, width: 0.6 }).changed).toBe(false);
+  const explicit = restyle(wider, { family: "serif" });
+  expect(restyle(explicit, { bold: model.format.bold, width: 0.6 }).changed).toBe(true);
 });

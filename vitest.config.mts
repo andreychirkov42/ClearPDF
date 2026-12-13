@@ -6,7 +6,7 @@ export default defineConfig({
     coverage: {
       provider: "v8",
       include: ["electron/pdf/**/*.ts", "src/features/document/layout.ts", "src/features/document/paragraph.ts",
-        "src/features/document/suggestions.ts", "shared/contracts.ts"],
+        "src/features/document/caret.ts", "src/features/document/suggestions.ts", "shared/contracts.ts"],
       thresholds: { lines: 80, statements: 80, branches: 80, functions: 80 },
     },
   },

@@ -75,7 +75,7 @@ async function review(draft: Draft, model: Model, canFormat: boolean, signal: Ab
     return { notice: { message, font } };
   } catch (error) {
     if (error instanceof NarrowFrame) {
-      return { notice: { ...overflow(model, canFormat), message: "Расширьте рамку, чтобы поместился символ." } };
+      return { notice: { ...overflow(model, canFormat), message: "Символ не помещается. Увеличьте ширину строки с помощью Alt + →." } };
     }
     return { notice: failure(error) };
   }

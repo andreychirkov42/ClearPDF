@@ -1,6 +1,6 @@
 {
   "name": "clearpdf",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "description": "Локальный PDF-редактор для Windows",
   "main": "dist-electron/electron/main.js",

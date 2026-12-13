@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { AlignCenter, AlignLeft, AlignRight, Bold, Check, Italic, Save, Trash2, WrapText, X } from "lucide-react";
 import { type TextEdit, MAX_FONT, MAX_PARAGRAPH, MIN_FONT, type TextFormat } from "../../../shared/contracts";
@@ -7,6 +7,8 @@ import type { Viewer } from "./useDocument";
 import { joinRows, type Scope } from "./paragraph";
 import { useDraftPreview } from "./DraftPreview";
 import { restyle } from "./suggestions";
+import { characterAt, fragmentStart, type CaretPoint } from "./caret";
+import { inputMetrics, useTextFlow } from "./useTextFlow";
 import "./inline.css";
 
 interface Props { viewer: Viewer; draft: Draft; saveHost: HTMLDivElement | null }
@@ -28,37 +30,58 @@ export function InlineEditor({ viewer: v, draft, saveHost }: Props) {
     return () => window.clearPdf!.draftChanged(draft.id, false);
   }, [draft.id, isDirty]);
   const close = () => { v.setDraft(null); v.setError(null); };
-  const change = (patch: Patch) => set(restyle(model, patch));
+  const change = (patch: Patch) => {
+    const updated = restyle(model, patch);
+    set(updated.changed ? updated : withText(draft, updated, text));
+  };
   const updateText = (value: string) => {
     v.setError(null);
     set(withText(draft, model, value));
   };
-  const submit = async (save: boolean) => {
-    if (isBusy || !isDirty || preview.hasIssue) return;
-    prepare(true);
-    try {
-      const edit = await preview.submitEdit();
-      if (edit && await commit(v, edit, save)) {
-        close();
-        v.setTool(save ? "view" : "text");
-      }
-    } catch { v.setError("Не удалось подготовить текст. Проверьте выбранный шрифт."); }
-    finally { prepare(false); }
-  };
-  useKeys({ isBusy, close, submit, change, canFormat, format });
+  const submit = useSubmission(v, isDirty, isBusy, prepare, preview, close);
+  useTextFlow({ draft, model, isBusy, canFormat, change, leave: point => void submit(false, point) });
+  useKeys({ isBusy, close, submit, change, canFormat, format, viewer: v, isDirty });
   return <>
     <nav className="toolbar format-bar" aria-label="Формат текста">
       <Options {...{ draft, model, set, change, isDirty, canFormat, isBusy }} />
       <div className="spacer" />
       <Actions {...{ close, submit, isBusy }} isDirty={isDirty && !preview.hasIssue} remove={!draft.origin && !text.trim()} />
     </nav>
-    {saveHost && createPortal(<button className="primary" disabled={isBusy || !isDirty || preview.hasIssue}
+    {saveHost && createPortal(<button className="primary" disabled={isBusy || (!isDirty && !v.document?.isDirty) || preview.hasIssue}
       onClick={() => submit(true)} title="Сохранить копию · Ctrl+S" aria-label="Сохранить копию">
       <Save /><span>Сохранить копию</span>
     </button>, saveHost)}
     {preview.banner}
-    {createPortal(<EditorField cssWidth={v.cssWidth} {...{ model, draft, isBusy, updateText, change, canFormat }} />, draft.sheet)}
+    {createPortal(<EditorField cssWidth={v.cssWidth} {...{ model, draft, isBusy, updateText }} />, draft.sheet)}
   </>;
+}
+
+function useSubmission(v: Viewer, isDirty: boolean, isBusy: boolean, prepare: (value: boolean) => void,
+  preview: ReturnType<typeof useDraftPreview>, close: () => void) {
+  const pending = useRef(false);
+  return async (save: boolean, point?: CaretPoint | null) => {
+    if (pending.current || isBusy || preview.hasIssue) return;
+    if (!isDirty && (save ? !v.document?.isDirty : point === undefined)) return;
+    pending.current = true;
+    prepare(true);
+    try {
+      if (isDirty) {
+        const edit = await preview.submitEdit();
+        if (!edit || !await commit(v, edit, save)) return;
+      } else if (save && !await v.save()) return;
+      close();
+      v.setTool(save ? "view" : "text");
+      if (point) {
+        v.setPageIndex(point.pageIndex);
+        v.queueCaret(point);
+      }
+    } catch {
+      v.setError("Не удалось подготовить текст. Проверьте выбранный шрифт.");
+    } finally {
+      pending.current = false;
+      prepare(false);
+    }
+  };
 }
 
 async function commit(v: Viewer, edit: TextEdit, save: boolean) {
@@ -72,7 +95,8 @@ interface Commands {
   isBusy: boolean;
 }
 
-function useKeys({ close, submit, isBusy, canFormat, change, format }: Commands & {
+function useKeys({ close, submit, isBusy, canFormat, change, format, viewer, isDirty }: Commands & {
+  viewer: Viewer; isDirty: boolean;
   canFormat: boolean; change: (patch: Patch) => void; format: TextFormat;
 }) {
   useEffect(() => {
@@ -80,6 +104,13 @@ function useKeys({ close, submit, isBusy, canFormat, change, format }: Commands 
       if (isBusy || event.isComposing) return;
       if (event.key === "Escape") return close();
       if (!event.ctrlKey) return;
+      if (event.code === "KeyZ" && !event.shiftKey && !isDirty && viewer.document?.canUndo &&
+          event.target instanceof HTMLTextAreaElement) {
+        event.preventDefault();
+        close();
+        void viewer.history("undo").then(ok => { if (ok) viewer.setTool("text"); });
+        return;
+      }
       const actions: Record<string, () => void> = {
         Enter: () => submit(false), KeyS: () => submit(true),
         KeyB: () => canFormat && change({ bold: !format.bold }),
@@ -89,7 +120,7 @@ function useKeys({ close, submit, isBusy, canFormat, change, format }: Commands 
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [isBusy, close, submit, change, format, canFormat]);
+  }, [isBusy, close, submit, change, format, canFormat, viewer, isDirty]);
 }
 
 interface Controls {
@@ -109,7 +140,8 @@ function Options({ draft, model, set, change, isDirty, canFormat, isBusy }: Cont
     const base = startModel(draft, scope);
     set(withText(draft, base, model.text));
   };
-  return <fieldset disabled={isBusy || !canFormat} className="font-tools">
+  return <fieldset disabled={isBusy || !canFormat} className="font-tools"
+    onMouseDown={event => { if ((event.target as Element).closest("button")) event.preventDefault(); }}>
     {!draft.origin && <select aria-label="Область правки" title="Область правки" value={scope}
       disabled={isDirty} onChange={e => set(startModel(draft, e.target.value as Scope))}>
       <option value="fragment">Фрагмент</option><option value="line">Строка</option>
@@ -141,7 +173,7 @@ function Options({ draft, model, set, change, isDirty, canFormat, isBusy }: Cont
       {LEADING.map(n => <option key={n} value={n}>{n}×</option>)}
     </select>
     {scope === "paragraph" && model.text.includes("\n") &&
-      <button className="join-lines" title="Объединить строки и переносить слова по ширине рамки"
+      <button className="join-lines" title="Объединить строки и переносить слова автоматически"
         aria-label="Объединить строки" onClick={() => {
           set(withText(draft, model, joinRows(model.text)));
           draft.sheet.querySelector("textarea")?.focus({ preventScroll: true });
@@ -165,7 +197,7 @@ function fieldStyle(draft: Draft, model: Model, cssWidth: number): CSSProperties
   const pageHeight = draft.pageHeight * scale;
   const fontSize = Math.max(MIN_FONT, Math.min(format.size, MAX_FONT)) * scale;
   const first = block.items[0];
-  const x = first?.x ?? block.x;
+  const x = model.original && first?.style?.horizontal ? first.style.originX ?? first.x : first?.x ?? block.x;
   const y = first?.style?.horizontal ? first.style.baseline * pageHeight - fontSize : block.y * pageHeight;
   const top = Math.max(0, y - (format.lineHeight - 1) * fontSize / 2);
   return {
@@ -196,21 +228,41 @@ function useVisibleField(field: React.RefObject<HTMLTextAreaElement | null>) {
   }, [field]);
 }
 
-function EditorField({ model, draft, isBusy, updateText, change, canFormat, cssWidth }: Controls & {
+function useFieldPlacement(field: React.RefObject<HTMLTextAreaElement | null>, draft: Draft, model: Model, cssWidth: number) {
+  const { block, format, original } = model;
+  useLayoutEffect(() => {
+    const input = field.current!;
+    const first = block.items[0]?.style;
+    if (!first?.horizontal && !draft.origin) return;
+    let isActive = true;
+    const align = () => {
+      if (!isActive) return;
+      const fontSize = parseFloat(getComputedStyle(input).fontSize);
+      const baseline = first ? first.baseline * draft.sheet.clientHeight : block.y * draft.sheet.clientHeight + fontSize;
+      input.parentElement!.style.top = Math.max(0, baseline - inputMetrics(input).baseline) + "px";
+    };
+    align();
+    if (document.fonts.status === "loading") void document.fonts.ready.then(align);
+    return () => { isActive = false; };
+  }, [field, draft, block, format, original, cssWidth]);
+}
+
+function EditorField({ model, draft, isBusy, updateText, cssWidth }: Pick<Controls, "model" | "draft" | "isBusy"> & {
   cssWidth: number;
   updateText: (text: string) => void;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
-  const handle = useRef<number | null>(null);
   const { block, format } = model;
   useLayoutEffect(() => {
     const input = field.current!;
-    const start = model.text.indexOf(draft.target?.text ?? "");
-    const offset = Math.round((draft.offset ?? 0) * (draft.target?.text.length ?? 0));
+    const start = fragmentStart(block, draft.target);
+    const offset = characterAt(draft.target?.text ?? "", draft.offset ?? 0, inputMetrics(input).measure);
     input.focus({ preventScroll: true });
     input.setSelectionRange(start + offset, start + offset);
   }, [model.scope]);
+  useFieldPlacement(field, draft, model, cssWidth);
   useVisibleField(field);
+  const masks = useMemo(() => block.items.map(item => ({ item, color: draft.background(item) })), [block, draft]);
   const style = fieldStyle(draft, model, cssWidth);
   useLayoutEffect(() => {
     const input = field.current!;
@@ -223,21 +275,12 @@ function EditorField({ model, draft, isBusy, updateText, change, canFormat, cssW
     if (document.fonts.status === "loading") void document.fonts.ready.then(resize);
   }, [block, draft, model.text, format, model.original, cssWidth]);
   return <>
-    {block.items.map(item => <div key={item.index} className="edit-mask"
-      style={{ left: item.x * 100 + "%", top: item.y * 100 + "%", width: item.width * 100 + "%", height: item.height * 100 + "%" }} />)}
+    {masks.map(({ item, color }) => <div key={item.index} className="edit-mask"
+      style={{ color, left: item.x * 100 + "%", top: item.y * 100 + "%", width: item.width * 100 + "%", height: item.height * 100 + "%" }} />)}
     <div className="inline-edit" style={style}>
       <textarea ref={field} aria-label="Текст фрагмента" autoComplete="off" spellCheck={false} rows={1}
         maxLength={MAX_PARAGRAPH} readOnly={isBusy} value={model.text}
         onChange={e => updateText(e.target.value.replaceAll("\t", "    "))} />
-      {canFormat && <div className="resize-text" title="Потяните, чтобы изменить ширину блока"
-        onPointerDown={e => { handle.current = e.clientX; e.currentTarget.setPointerCapture(e.pointerId); }}
-        onPointerMove={e => {
-          if (handle.current === null || isBusy) return;
-          const delta = (e.clientX - handle.current) / draft.sheet.clientWidth;
-          handle.current = e.clientX;
-          const right = 1 - (block.items[0]?.x ?? block.x);
-          change({ width: Math.min(right, Math.max(0.06, format.width + delta)) });
-        }} onLostPointerCapture={() => { handle.current = null; }} />}
     </div>
   </>;
 }

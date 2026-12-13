@@ -39,14 +39,18 @@ export function App() {
       <footer inert={!!v.draft}>
         <div>{formatSize(v.document.fileSize)}{!isPanel && <PageActions viewer={v} />}</div>
         <Navigation viewer={v} />
-        <span>{v.draft ? "Ctrl+Enter · применить" : v.document.isReadOnly ? "Только просмотр" : hints[v.tool]}</span>
+        <span>{v.draft ? draftHint(v.draft) : v.document.isReadOnly ? "Только просмотр" : hints[v.tool]}</span>
       </footer>
     </>}
   </div>;
 }
 
+function draftHint(draft: NonNullable<Viewer["draft"]>) {
+  return draft.origin || draft.target?.style?.horizontal ? "Alt + ← / → · ширина строки" : "Esc · отменить ввод";
+}
+
 const hints = {
-  insert: "Укажите место на странице", view: "Двойной щелчок · правка текста", text: "Выберите фрагмент текста", image: "Выберите изображение",
+  insert: "Укажите место на странице", view: "Двойной щелчок · правка текста", text: "Щёлкните в тексте", image: "Выберите изображение",
   note: "Щёлкните в нужном месте", highlight: "Выделите область мышью", search: "Enter — далее",
 };
 

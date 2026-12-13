@@ -10,8 +10,21 @@ export const families: Record<Family, string> = {
   sans: "DejaVu Sans", serif: "DejaVu Serif", mono: "DejaVu Mono",
 };
 
+function sameStyle(a: TextFormat, b: TextFormat) {
+  return a.size === b.size && a.family === b.family && a.bold === b.bold && a.italic === b.italic &&
+    a.align === b.align && a.lineHeight === b.lineHeight && a.color === b.color &&
+    Math.abs(a.width - b.width) < Number.EPSILON;
+}
+
 export function restyle(model: Model, patch: Partial<TextFormat>): Model {
-  return { ...model, original: false, changed: true, format: { ...model.format, ...patch } };
+  const format = { ...model.format, ...patch };
+  // Choosing DejaVu explicitly is a font change even if the PDF face maps to the same family.
+  const { sourceFormat, ...base } = model;
+  if (patch.family !== undefined) return { ...base, original: false, changed: true, format };
+  if (sourceFormat && sameStyle(format, sourceFormat)) {
+    return { ...model, original: model.block.items.length === 1, changed: false, format: sourceFormat };
+  }
+  return { ...model, original: false, changed: true, format };
 }
 
 export async function suggestFont(model: Model, check: Check, signal?: AbortSignal) {

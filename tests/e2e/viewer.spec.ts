@@ -593,3 +593,176 @@ test("keeps a bottom line visible when the editor window becomes shorter", async
   await expect(select.locator("option[value='original']")).toContainText("PDF");
   await expect(select).toHaveCSS("padding-right", "23px");
 });
+
+const separateLines = "BT /F1 16 Tf 24 150 Td (First) Tj ET\nBT /F1 16 Tf 24 86 Td (Second) Tj ET";
+
+async function clickFirstPageAt(x: number, y: number) {
+  const box = await firstSheet().boundingBox();
+  if (!box) throw new Error("Первая страница не отображается.");
+  const pageWidth = 300;
+  const pageHeight = 200;
+  await page.mouse.click(box.x + x * box.width / pageWidth, box.y + (pageHeight - y) * box.height / pageHeight);
+}
+
+test("frameless editing shows a text caret without a box or a resize handle", async () => {
+  const field = await startDraft("First", separateLines);
+  await expect(field).toBeFocused();
+  const appearance = await field.evaluate(element => {
+    const control = getComputedStyle(element);
+    const wrapper = element.closest(".inline-edit")!;
+    const pseudo = getComputedStyle(wrapper, "::before");
+    return {
+      border: control.borderWidth, outline: control.outlineStyle, cursor: control.cursor,
+      background: control.backgroundColor, wrapper: getComputedStyle(wrapper).backgroundColor,
+      frame: pseudo.borderWidth, shadow: pseudo.boxShadow,
+      handles: wrapper.querySelectorAll(".resize-text").length,
+    };
+  });
+  expect(appearance).toEqual({
+    border: "0px", outline: "none", cursor: "text", background: "rgba(0, 0, 0, 0)",
+    wrapper: "rgba(0, 0, 0, 0)", frame: "0px", shadow: "none", handles: 0,
+  });
+});
+
+test("frameless editing commits on a single click and undoes only the last line", async () => {
+  const field = await startDraft("First", separateLines);
+  await field.fill("Alpha");
+  await clickFirstPageAt(36, 91);
+  await expect(field).toHaveValue("Second");
+  await expect(field).toBeFocused();
+  await field.fill("Beta");
+  await clickFirstPageAt(240, 40);
+  await expect(field).toHaveCount(0);
+  await expect(firstObject("Alpha")).toBeVisible();
+  await expect(firstObject("Beta")).toBeVisible();
+  await button("Отменить").click();
+  await button("Изменить текст").click();
+  await expect(firstObject("Alpha")).toBeVisible();
+  await expect(firstObject("Second")).toBeVisible();
+  await expect(firstObject("Beta")).toHaveCount(0);
+});
+
+test("frameless editing keeps invalid input and focus when clicking a different line", async () => {
+  const field = await startDraft("First", separateLines);
+  await field.fill("Привет");
+  const notice = page.locator(".draft-notice");
+  await expect(notice).toBeVisible();
+  await clickFirstPageAt(36, 91);
+  await expect(field).toHaveValue("Привет");
+  await expect(notice).toBeVisible();
+  await expect(field).toBeFocused();
+  await expect(button("Отменить")).toBeDisabled();
+});
+
+
+test("frameless editing moves by arrow and saves the previous line from a clean caret", async () => {
+  const field = await startDraft("First", separateLines);
+  await setupSave();
+  await field.fill("Alpha");
+  await field.press("ArrowDown");
+  await expect(field).toHaveValue("Second");
+  await expect(field).toBeFocused();
+  await field.press("ArrowUp");
+  await expect(field).toHaveValue("Alpha");
+  await field.press("Control+s");
+  await expect(page.locator(".document-title")).toHaveText("Правки.pdf");
+  await button("Изменить текст").click();
+  await expect(firstObject("Alpha")).toBeVisible();
+  await expect(firstObject("Second")).toBeVisible();
+});
+
+test("frameless editing changes the wrap width without moving focus", async () => {
+  const field = await startDraft("First", separateLines);
+  const width = () => field.evaluate(element => element.clientWidth);
+  const initial = await width();
+  await field.press("Alt+ArrowRight");
+  await expect.poll(width).toBeGreaterThan(initial);
+  await field.press("Alt+ArrowLeft");
+  await expect.poll(width).toBe(initial);
+  await expect(field).toBeFocused();
+});
+
+test("caret alignment follows the PDF origin and baseline", async () => {
+  const field = await startDraft("First", separateLines);
+  const position = await field.evaluate(input => {
+    const sheet = input.closest(".page-sheet")!.getBoundingClientRect();
+    const box = input.getBoundingClientRect();
+    const style = getComputedStyle(input);
+    const canvas = document.createElement("canvas").getContext("2d")!;
+    canvas.font = style.fontSize + " " + style.fontFamily;
+    const metrics = canvas.measureText("First");
+    const baseline = (parseFloat(style.lineHeight) + metrics.fontBoundingBoxAscent - metrics.fontBoundingBoxDescent) / 2;
+    return {
+      x: box.x - sheet.x - 24 * sheet.width / 300,
+      y: box.y - sheet.y + baseline - 50 * sheet.height / 200,
+    };
+  });
+  expect(Math.abs(position.x)).toBeLessThan(1);
+  expect(Math.abs(position.y)).toBeLessThan(1);
+});
+
+test("caret width roundtrip keeps the PDF font and a clean history", async () => {
+  const field = await startDraft("First", separateLines);
+  await field.press("Alt+ArrowRight");
+  await field.press("Alt+ArrowLeft");
+  await expect(page.getByLabel("Шрифт", { exact: true })).toHaveValue("original");
+  await clickFirstPageAt(240, 40);
+  await expect(field).toHaveCount(0);
+  await expect(button("Отменить")).toBeDisabled();
+});
+
+test("caret jumps from inserted text directly to an existing line", async () => {
+  writeFileSync(filePath, createTestPdf(separateLines));
+  await selectFile(filePath);
+  await button("Добавить текст").click();
+  await firstSheet().locator(".insert-layer").waitFor();
+  await clickFirstPageAt(48, 48);
+  await inlineField().fill("New");
+  await clickFirstPageAt(36, 91);
+  await expect(inlineField()).toHaveValue("Second");
+  await inlineField().press("Escape");
+  await expect(firstObject("New")).toBeVisible();
+});
+
+test("caret navigates inside a wrapped line before moving to the next PDF line", async () => {
+  const field = await startDraft("First", separateLines);
+  await field.fill("Alpha beta gamma");
+  await field.press("Control+Home");
+  await field.press("ArrowDown");
+  await expect(field).toHaveValue("Alpha beta gamma");
+  await field.press("Control+End");
+  await field.press("ArrowDown");
+  await expect(field).toHaveValue("Second");
+});
+
+test("caret on a dark PDF preserves the solid background behind white letters", async () => {
+  const field = await startDraft("First", "0 0 0 rg 0 0 300 200 re f\n1 1 1 rg\n" + separateLines);
+  await expect(firstSheet().locator(".edit-mask")).toHaveCSS("background-color", "rgb(0, 0, 0)");
+  await expect(field).toHaveCSS("color", "rgb(255, 255, 255)");
+  await expect(field).toBeFocused();
+});
+
+test("caret undoes a previous line on Ctrl+Z from a fresh line", async () => {
+  const field = await startDraft("First", separateLines);
+  await field.fill("Alpha");
+  await clickFirstPageAt(36, 91);
+  await expect(field).toHaveValue("Second");
+  await field.press("Control+z");
+  await expect(field).toHaveCount(0);
+  await expect(firstObject("First")).toBeVisible();
+  await expect(firstObject("Alpha")).toHaveCount(0);
+  await expect(button("Повторить")).toBeEnabled();
+});
+
+test("caret restores the original style after toggling bold and italic twice", async () => {
+  const field = await startDraft("First", separateLines);
+  for (const key of ["b", "i", "b", "i"]) await field.press("Control+" + key);
+  const font = page.getByLabel("Шрифт", { exact: true });
+  await expect(font).toHaveValue("original");
+  await expect(button("Применить")).toBeDisabled();
+  await font.selectOption("sans");
+  await field.press("Control+b");
+  await field.press("Control+b");
+  await expect(font).toHaveValue("sans");
+  await expect(button("Применить")).toBeEnabled();
+});

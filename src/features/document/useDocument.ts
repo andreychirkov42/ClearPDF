@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { CaretPoint } from "./caret";
 import type { Draft } from "./draft";
 import type { Change, ClearPdfApi, Result, SessionInfo } from "../../../shared/contracts";
 import { PAGE_WIDTH } from "./layout";
@@ -19,6 +20,7 @@ export function useDocument() {
   const fitted = Math.max(MIN, Math.min(MAX, (viewportWidth - PAGE_MARGIN) / PAGE_WIDTH));
   const zoom = typeof zoomMode === "number" ? zoomMode : zoomMode === "width" ? fitted : Math.min(1, fitted);
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [pendingCaret, queueCaret] = useState<CaretPoint | null>(null);
   const [tool, setTool] = useState<Tool>("view");
   const [isWorking, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -53,8 +55,11 @@ export function useDocument() {
     setPageIndex(value.pageIndex);
     setTool("text");
   };
+  useEffect(() => {
+    if (tool !== "text" || draft) queueCaret(null);
+  }, [tool, draft]);
   const viewer = {
-    begin, draft, setDraft, setViewportWidth, isFitted: zoomMode === "width",
+    begin, draft, setDraft, pendingCaret, queueCaret, setViewportWidth, isFitted: zoomMode === "width",
     jump, setPageIndex, isContinuous, setContinuous, cssWidth: Math.round(PAGE_WIDTH * zoom),
     document, pageIndex, zoom, error, open, apply, save, history, run, tool, setTool, setError, go,
     previous: () => go(pageIndex - 1), next: () => go(pageIndex + 1), fit, reset: () => scale(1),

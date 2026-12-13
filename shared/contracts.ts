@@ -47,6 +47,7 @@ export interface TextStyle {
   readonly italic: boolean;
   readonly em: number;
   readonly baseline: number;
+  readonly originX?: number;
   readonly horizontal: boolean;
 }
 

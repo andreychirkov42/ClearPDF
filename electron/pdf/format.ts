@@ -72,7 +72,8 @@ export function textStyle(api: PdfiumApi, page: unknown, object: unknown): TextS
   if (!face || !Number.isFinite(em) || em <= 0) return undefined;
   const color = "#" + [red[0], green[0], blue[0]].map(value => value.toString(16).padStart(2, "0")).join("");
   const horizontal = api.pageRotation(page) === 0 && a > 0 && d > 0 && Math.abs(b / a) < ANGLE_TOLERANCE;
-  return { ...face, size, em, color, horizontal, baseline: project(api, page, x, y).y };
+  const origin = project(api, page, x, y);
+  return { ...face, size, em, color, horizontal, baseline: origin.y, originX: origin.x };
 }
 
 type Typeface = Pick<TextFormat, "family" | "bold" | "italic">;

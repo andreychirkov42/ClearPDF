@@ -1,10 +1,11 @@
-import { MAX_FONT, MIN_FONT, type Point, type TextObject, type TextFormat, type TextEdit } from "../../../shared/contracts";
+import { MAX_FONT, MIN_FONT, type Box, type Point, type TextObject, type TextFormat, type TextEdit } from "../../../shared/contracts";
 import { blockFor, wrapLines, type Block, type Scope } from "./paragraph";
 
 export interface Draft {
   readonly id: string;
   readonly pageIndex: number;
   readonly sheet: HTMLElement;
+  readonly background: (box: Box) => string;
   readonly pageWidth: number;
   readonly pageHeight: number;
   readonly items: readonly TextObject[];
@@ -15,7 +16,7 @@ export interface Draft {
 
 const DEFAULT_SIZE = 12;
 const DEFAULT_LEADING = 1.25;
-const MIN_WIDTH = 0.06;
+export const MIN_WIDTH = 0.06;
 const LINE_EXPANSION = 1.25;
 const MIN_WIDTH_PAGE = 0.42;
 const RIGHT_GAP = 0.025;
@@ -30,6 +31,7 @@ export interface Model {
   readonly format: TextFormat;
   readonly original: boolean;
   readonly changed: boolean;
+  readonly sourceFormat?: TextFormat;
 }
 
 function availableWidth(draft: Draft, block: Block, x: number) {
@@ -64,7 +66,7 @@ export function startModel(draft: Draft, scope: Scope = "line"): Model {
     italic: style?.italic ?? false, color: style?.color ?? "#111827", align: "left",
     lineHeight: DEFAULT_LEADING, width, origin,
   };
-  return { scope, block, text: block.text, format, original, changed: false };
+  return { scope, block, text: block.text, format, sourceFormat: format, original, changed: false };
 }
 
 const fontNames = { sans: "Clear Sans", serif: "Clear Serif", mono: "Clear Mono" };
