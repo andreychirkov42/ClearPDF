@@ -91,6 +91,13 @@ async function history(_parent: BrowserWindow, id: unknown, direction: unknown):
   return pdf.request<SessionInfo>({ type: "history", documentId: id, direction });
 }
 
+async function previewText(event: Electron.IpcMainInvokeEvent, input: unknown) {
+  assertTrustedSender(event);
+  if (!activeDocument || activeDocument.isReadOnly || isBusy || !isTextEdit(input) ||
+      input.documentId !== activeDocument.id || input.pageIndex >= activeDocument.pageCount) return invalid;
+  return pdf.request({ type: "preview", edit: input });
+}
+
 function pageObjects(type: "text" | "images" | "notes") {
   return (event: Electron.IpcMainInvokeEvent, id: unknown, index: unknown) => {
     assertTrustedSender(event);
@@ -149,9 +156,19 @@ async function renderPage(
   return pdf.request<PageFrame>({ type: "render", documentId, pageIndex, width });
 }
 
+const CAPTION_HEIGHT = 48;
+const isWindows = process.platform === "win32";
+
+function caption(theme: "dark" | "light") {
+  return theme === "dark"
+    ? { height: CAPTION_HEIGHT, color: "#141820", symbolColor: "#e5e9f1" }
+    : { height: CAPTION_HEIGHT, color: "#f5f7fb", symbolColor: "#202a3b" };
+}
+
 function createWindow(): void {
   window = new BrowserWindow({
     title: "ClearPDF",
+    ...(isWindows ? { titleBarStyle: "hidden", titleBarOverlay: caption("dark") } as const : {}),
     width: 1280,
     height: 900,
     minWidth: 800,
@@ -191,6 +208,7 @@ app.whenReady().then(() => {
   ipcMain.handle("document:open", mutate(openDocument));
   ipcMain.handle("document:apply", mutate(apply));
   ipcMain.handle("document:history", mutate(history));
+  ipcMain.handle("document:preview", previewText);
   ipcMain.handle("document:save", mutate(saveDocument));
   ipcMain.handle("document:export", mutate(saveDocument));
   for (const type of ["text", "images", "notes"] as const) {
@@ -206,7 +224,9 @@ app.whenReady().then(() => {
   });
   ipcMain.on("app:theme", (event, theme) => {
     if (event.sender !== window?.webContents || event.senderFrame?.url !== entryUrl) return;
-    if (theme === "light" || theme === "dark") nativeTheme.themeSource = theme;
+    if (theme !== "light" && theme !== "dark") return;
+    nativeTheme.themeSource = theme;
+    if (isWindows) window?.setTitleBarOverlay(caption(theme));
   });
   nativeTheme.themeSource = "dark";
   createWindow();

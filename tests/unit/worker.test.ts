@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   dimensions: vi.fn(),
   selection: vi.fn(),
   textObjects: vi.fn(),
+  preview: vi.fn(),
   saveEdit: vi.fn(),
   snapshot: vi.fn(),
   restore: vi.fn(),
@@ -20,6 +21,7 @@ vi.mock("../../electron/pdf/document", () => ({
     dimensions = mocks.dimensions;
     selection = mocks.selection;
     textObjects = mocks.textObjects;
+    preview = mocks.preview;
     saveEdit = mocks.saveEdit;
     snapshot = mocks.snapshot;
     restore = mocks.restore;
@@ -58,6 +60,10 @@ describe("PDFium worker dispatch", () => {
     const edit = { documentId: "document", pageIndex: 1, index: 3, text: "New" };
     port.emit("message", { data: { id: 5, command: { type: "save", edit, path: "copy.pdf" } } });
     expect(mocks.saveEdit).toHaveBeenCalledWith(edit, "copy.pdf");
+    mocks.preview.mockReturnValueOnce({ kind: "overflow" });
+    port.emit("message", { data: { id: 6, command: { type: "preview", edit } } });
+    expect(mocks.preview).toHaveBeenCalledWith(edit);
+    expect(port.postMessage).toHaveBeenLastCalledWith({ id: 6, result: { ok: true, value: { kind: "overflow" } } });
     mocks.open.mockImplementationOnce(() => { throw new Error("Некорректный PDF"); });
     port.emit("message", { data: { id: 3, command: { type: "open", path: "broken.pdf" } } });
     expect(port.postMessage).toHaveBeenLastCalledWith({ id: 3, result: { ok: false, error: "Некорректный PDF" } });

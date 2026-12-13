@@ -1,7 +1,9 @@
+import { fontError, overflowError } from "./preview.js";
 import { readFileSync } from "node:fs";
 import type { Box, TextFormat, TextObject, TextStyle } from "../../shared/contracts.js";
 import type { PdfiumApi } from "./bindings.js";
 
+const CLEARANCE_EM = 0.16;
 const GRID = 1_000_000;
 const TRUE_TYPE = 2;
 const CID_FONT = 1;
@@ -97,6 +99,7 @@ interface Block {
   readonly document: unknown;
   readonly format: TextFormat;
   readonly items: readonly TextObject[];
+  readonly onTight?: () => void;
 }
 
 function placement({ api, page, format }: Block, first?: TextObject) {
@@ -130,10 +133,10 @@ function createLine(block: Block, font: unknown, anchor: ReturnType<typeof place
   if (!object) throw new Error("Не удалось создать строку.");
   try {
     const color = Buffer.from(format.color.slice(1), "hex");
-    if (!api.setFillColor(object, color[0], color[1], color[2], OPAQUE) ||
-      !api.setText(object, Buffer.from(line + "\0", "utf16le"))) {
-      throw new Error("Не удалось задать цвет или текст строки.");
+    if (!api.setFillColor(object, color[0], color[1], color[2], OPAQUE)) {
+      throw new Error("Не удалось задать цвет строки.");
     }
+    if (!api.setText(object, Buffer.from(line + "\0", "utf16le"))) throw fontError();
     const box = positionLine(block, object, anchor, row, line.startsWith(" "));
     return { object, box };
   } catch (error) {
@@ -145,15 +148,21 @@ function createLine(block: Block, font: unknown, anchor: ReturnType<typeof place
 function addLines(block: Block, first: TextObject | undefined, index: number, lines: string[], others: TextObject[]) {
   const { api, page, document, format } = block;
   const anchor = placement(block, first);
+  const gap = CLEARANCE_EM * format.size / api.getPageHeight(page);
   const font = loadTypeface(api, document, format);
   const added: Box[] = [];
   try {
     for (const [row, line] of lines.entries()) {
       if (!line) continue;
       const { object, box } = createLine(block, font, anchor, row, line);
-      if (outsidePage(box) || [...others, ...added].some(other => overlapArea(box, other) > Number.EPSILON)) {
+      const conflict = others.find(other => overlapArea(box, other) > Number.EPSILON);
+      if (outsidePage(box) || conflict || added.some(other => overlapArea(box, other) > Number.EPSILON)) {
         api.destroyObject(object);
-        throw new Error("Текст не помещается на странице или перекрывает соседнюю строку.");
+        throw overflowError(conflict);
+      }
+      if (block.onTight) {
+        const padded = { ...box, y: box.y - gap, height: box.height + 2 * gap };
+        if (others.some(other => overlapArea(padded, other) > Number.EPSILON)) block.onTight();
       }
       if (!api.insertObject(page, object, index + added.length)) throw new Error("Не удалось вставить строку.");
       added.push(box);

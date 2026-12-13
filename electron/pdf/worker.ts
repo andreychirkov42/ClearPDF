@@ -11,6 +11,7 @@ const document = new PdfDocument(libraryPath);
 
 function execute(command: WorkerCommand) {
   switch (command.type) {
+    case "preview": return document.preview(command.edit);
     case "apply": return document.apply(command.edit);
     case "history": return document.history(command.documentId, command.direction);
     case "export": return document.saveCopy(command.documentId, command.path);

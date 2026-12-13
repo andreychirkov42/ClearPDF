@@ -1,41 +1,44 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { AlignCenter, AlignLeft, AlignRight, Bold, Check, Italic, Save, Trash2, X } from "lucide-react";
-import { isTextEdit, MAX_FONT, MAX_PARAGRAPH, MIN_FONT, type TextFormat } from "../../../shared/contracts";
-import { faceName, makeEdit, startModel, withText, type Draft, type Face, type Model } from "./draft";
+import { AlignCenter, AlignLeft, AlignRight, Bold, Check, Italic, Save, Trash2, WrapText, X } from "lucide-react";
+import { type TextEdit, MAX_FONT, MAX_PARAGRAPH, MIN_FONT, type TextFormat } from "../../../shared/contracts";
+import { faceName, startModel, withText, type Draft, type Face, type Model } from "./draft";
 import type { Viewer } from "./useDocument";
-import type { Scope } from "./paragraph";
+import { joinRows, type Scope } from "./paragraph";
+import { useDraftPreview } from "./DraftPreview";
+import { restyle } from "./suggestions";
 import "./inline.css";
 
-interface Props { viewer: Viewer; draft: Draft }
+interface Props { viewer: Viewer; draft: Draft; saveHost: HTMLDivElement | null }
 type Patch = Partial<TextFormat>;
 const LEADING = [1, 1.15, 1.25, 1.5, 2];
 const alignments = [["left", "По левому краю", AlignLeft], ["center", "По центру", AlignCenter],
   ["right", "По правому краю", AlignRight]] as const;
 
-export function InlineEditor({ viewer: v, draft }: Props) {
+export function InlineEditor({ viewer: v, draft, saveHost }: Props) {
   const [model, set] = useState(() => startModel(draft));
   const [preparing, prepare] = useState(false);
-  const { block, text, changed, format } = model;
-  const isDirty = changed || text !== block.text;
+  const { text, format } = model;
+  const isDirty = model.changed || text !== model.block.text;
   const isBusy = v.isBusy || preparing;
   const canFormat = !!draft.origin || !!draft.target?.style?.horizontal;
+  const preview = useDraftPreview(draft, model, canFormat, isDirty, set);
   useEffect(() => {
     window.clearPdf!.draftChanged(draft.id, isDirty);
     return () => window.clearPdf!.draftChanged(draft.id, false);
   }, [draft.id, isDirty]);
   const close = () => { v.setDraft(null); v.setError(null); };
-  const change = (patch: Patch) => set({ ...model, original: false, changed: true, format: { ...format, ...patch } });
+  const change = (patch: Patch) => set(restyle(model, patch));
   const updateText = (value: string) => {
     v.setError(null);
     set(withText(draft, model, value));
   };
   const submit = async (save: boolean) => {
-    if (isBusy || !isDirty) return;
-    if (draft.origin && !text.trim()) return v.setError("Введите текст для вставки.");
+    if (isBusy || !isDirty || preview.hasIssue) return;
     prepare(true);
     try {
-      if (await commit(v, draft, model, save)) {
+      const edit = await preview.submitEdit();
+      if (edit && await commit(v, edit, save)) {
         close();
         v.setTool(save ? "view" : "text");
       }
@@ -47,20 +50,20 @@ export function InlineEditor({ viewer: v, draft }: Props) {
     <nav className="toolbar format-bar" aria-label="Формат текста">
       <Options {...{ draft, model, set, change, isDirty, canFormat, isBusy }} />
       <div className="spacer" />
-      <Actions {...{ close, submit, isBusy, isDirty }} remove={!draft.origin && !text.trim()} />
+      <Actions {...{ close, submit, isBusy }} isDirty={isDirty && !preview.hasIssue} remove={!draft.origin && !text.trim()} />
     </nav>
-    {createPortal(<EditorField {...{ model, draft, isBusy, updateText, change, canFormat }} />, draft.sheet)}
+    {saveHost && createPortal(<button className="primary" disabled={isBusy || !isDirty || preview.hasIssue}
+      onClick={() => submit(true)} title="Сохранить копию · Ctrl+S" aria-label="Сохранить копию">
+      <Save /><span>Сохранить копию</span>
+    </button>, saveHost)}
+    {preview.banner}
+    {createPortal(<EditorField cssWidth={v.cssWidth} {...{ model, draft, isBusy, updateText, change, canFormat }} />, draft.sheet)}
   </>;
 }
 
-async function commit(v: Viewer, draft: Draft, model: Model, save: boolean) {
-  const edit = await makeEdit(draft, model);
-  if (!isTextEdit(edit)) {
-    v.setError("Проверьте размер шрифта, ширину блока и длину текста. В блоке должно быть до 64 строк.");
-    return false;
-  }
-  if (save) return v.run(api => api.saveEdit(edit), draft.pageIndex);
-  return v.apply({ kind: "text", text: edit.text, index: edit.index, format: edit.format }, draft.pageIndex);
+async function commit(v: Viewer, edit: TextEdit, save: boolean) {
+  if (save) return v.run(api => api.saveEdit(edit), edit.pageIndex);
+  return v.apply({ kind: "text", text: edit.text, index: edit.index, format: edit.format }, edit.pageIndex);
 }
 
 interface Commands {
@@ -112,22 +115,24 @@ function Options({ draft, model, set, change, isDirty, canFormat, isBusy }: Cont
       <option value="fragment">Фрагмент</option><option value="line">Строка</option>
       <option value="paragraph">Абзац</option>
     </select>}
-    <select aria-label="Шрифт" title="Шрифт" value={original ? "original" : format.family}
+    <select aria-label="Шрифт" title={original ? (draft.target?.style?.family || "Исходный шрифт") : "Шрифт"} value={original ? "original" : format.family}
       onChange={e => updateFace(e.target.value as Face)}>
       {model.block.items.length === 1 && !model.text.includes("\n") &&
-        <option value="original">{draft.target?.style?.family || "Исходный"}</option>}
+        <option value="original">PDF · {draft.target?.style?.family?.replace(/^DejaVu(?=Sans|Serif)/i, "DejaVu ") || "Исходный"}</option>}
       <option value="sans">DejaVu Sans</option><option value="serif">DejaVu Serif</option>
       <option value="mono">DejaVu Mono</option>
     </select>
-    <input type="number" aria-label="Размер шрифта" title="Размер шрифта, пт" min={MIN_FONT} max={MAX_FONT}
-      step="0.5" value={format.size || ""} onChange={e => change({ size: Number(e.target.value) })} />
+    <div className="point-size"><input type="number" aria-label="Размер шрифта" title="Размер шрифта, пт" min={MIN_FONT} max={MAX_FONT}
+      step="0.5" value={format.size || ""} onChange={e => change({ size: Number(e.target.value) })} /><span>пт</span></div>
     <div className="divider" />
     <button aria-pressed={format.bold} title="Полужирный · Ctrl+B" aria-label="Полужирный"
       onClick={() => change({ bold: !format.bold })}><Bold /></button>
     <button aria-pressed={format.italic} title="Курсив · Ctrl+I" aria-label="Курсив"
       onClick={() => change({ italic: !format.italic })}><Italic /></button>
-    <input type="color" aria-label="Цвет текста" title="Цвет текста" value={format.color}
-      onChange={e => change({ color: e.target.value })} />
+    <label className="text-color" title="Цвет текста">
+      <span aria-hidden="true">A</span><i style={{ backgroundColor: format.color }} />
+      <input type="color" aria-label="Цвет текста" value={format.color} onChange={e => change({ color: e.target.value })} />
+    </label>
     <div className="divider" />
     {alignments.map(([key, title, Icon]) => <button key={key} aria-pressed={format.align === key}
       title={title} aria-label={title} onClick={() => change({ align: key })}><Icon /></button>)}
@@ -135,39 +140,64 @@ function Options({ draft, model, set, change, isDirty, canFormat, isBusy }: Cont
       onChange={e => change({ lineHeight: Number(e.target.value) })}>
       {LEADING.map(n => <option key={n} value={n}>{n}×</option>)}
     </select>
+    {scope === "paragraph" && model.text.includes("\n") &&
+      <button className="join-lines" title="Объединить строки и переносить слова по ширине рамки"
+        aria-label="Объединить строки" onClick={() => {
+          set(withText(draft, model, joinRows(model.text)));
+          draft.sheet.querySelector("textarea")?.focus({ preventScroll: true });
+        }}><WrapText /><span>Объединить строки</span></button>}
   </fieldset>;
 }
 
 function Actions({ close, submit, isBusy, isDirty, remove }: Commands & { isDirty: boolean; remove: boolean }) {
   return <>
-    <button disabled={isBusy} onClick={close} title="Отмена · Esc" aria-label="Отмена"><X /></button>
-    <button disabled={isBusy || !isDirty} onClick={() => submit(true)} title="Сохранить копию · Ctrl+S"
-      aria-label="Сохранить копию"><Save /></button>
-    <button className="primary" disabled={isBusy || !isDirty} title="Ctrl+Enter"
+    <button disabled={isBusy} onClick={close} title="Отмена · Esc" aria-label="Отмена"><X /><span>Отмена</span></button>
+    <button className={remove ? "primary remove-text" : "primary"} disabled={isBusy || !isDirty} title={remove ? "Удалить текст · Ctrl+Enter" : "Применить · Ctrl+Enter"}
       aria-label={remove ? "Удалить текст" : "Применить"} onClick={() => submit(false)}>
       {remove ? <Trash2 /> : <Check />}<span>{remove ? "Удалить текст" : "Применить"}</span>
     </button>
   </>;
 }
 
-function fieldStyle(draft: Draft, model: Model): CSSProperties {
+function fieldStyle(draft: Draft, model: Model, cssWidth: number): CSSProperties {
   const { format, block } = model;
-  const scale = draft.sheet.clientWidth / draft.pageWidth;
+  const scale = cssWidth / draft.pageWidth;
+  const pageHeight = draft.pageHeight * scale;
   const fontSize = Math.max(MIN_FONT, Math.min(format.size, MAX_FONT)) * scale;
   const first = block.items[0];
   const x = first?.x ?? block.x;
-  const y = first?.style?.horizontal ? first.style.baseline * draft.sheet.clientHeight - fontSize : block.y * draft.sheet.clientHeight;
+  const y = first?.style?.horizontal ? first.style.baseline * pageHeight - fontSize : block.y * pageHeight;
   const top = Math.max(0, y - (format.lineHeight - 1) * fontSize / 2);
   return {
     top, left: Math.max(0, x) * 100 + "%", width: format.width * 100 + "%",
     fontSize, fontFamily: '"' + faceName(model) + '"', fontWeight: format.bold ? 700 : 400,
     fontStyle: format.italic ? "italic" : "normal", lineHeight: format.lineHeight,
     color: format.color, textAlign: format.align,
-    maxHeight: Math.max(fontSize * format.lineHeight, draft.sheet.clientHeight - top),
+    maxHeight: "min(" + Math.max(fontSize * format.lineHeight, pageHeight - top) + "px, var(--editor-height))",
   };
 }
 
-function EditorField({ model, draft, isBusy, updateText, change, canFormat }: Controls & {
+function useVisibleField(field: React.RefObject<HTMLTextAreaElement | null>) {
+  useLayoutEffect(() => {
+    const input = field.current!;
+    const workspace = input.closest(".workspace");
+    if (!workspace) return;
+    const observer = new ResizeObserver(() => {
+      const area = workspace.getBoundingClientRect();
+      const bounds = input.getBoundingClientRect();
+      if (bounds.top < area.top || bounds.bottom > area.bottom ||
+          bounds.left < area.left || bounds.right > area.right) {
+        input.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+    });
+    observer.observe(workspace);
+    observer.observe(input);
+    return () => observer.disconnect();
+  }, [field]);
+}
+
+function EditorField({ model, draft, isBusy, updateText, change, canFormat, cssWidth }: Controls & {
+  cssWidth: number;
   updateText: (text: string) => void;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
@@ -180,7 +210,8 @@ function EditorField({ model, draft, isBusy, updateText, change, canFormat }: Co
     input.focus({ preventScroll: true });
     input.setSelectionRange(start + offset, start + offset);
   }, [model.scope]);
-  const style = fieldStyle(draft, model);
+  useVisibleField(field);
+  const style = fieldStyle(draft, model, cssWidth);
   useLayoutEffect(() => {
     const input = field.current!;
     const resize = () => {
@@ -190,7 +221,7 @@ function EditorField({ model, draft, isBusy, updateText, change, canFormat }: Co
     };
     resize();
     if (document.fonts.status === "loading") void document.fonts.ready.then(resize);
-  }, [block, draft, model.text, format, model.original]);
+  }, [block, draft, model.text, format, model.original, cssWidth]);
   return <>
     {block.items.map(item => <div key={item.index} className="edit-mask"
       style={{ left: item.x * 100 + "%", top: item.y * 100 + "%", width: item.width * 100 + "%", height: item.height * 100 + "%" }} />)}

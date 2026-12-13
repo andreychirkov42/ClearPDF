@@ -11,6 +11,7 @@ export type WorkerCommand =
   | { type: "dimensions"; documentId: string; start: number; count: number }
   | { type: "selection"; documentId: string; pageIndex: number; from: Point; to: Point }
   | { type: "find"; documentId: string; pageIndex: number; query: string; start: number }
+  | { type: "preview"; edit: TextEdit }
   | { type: "apply"; edit: EditRequest }
   | { type: "history"; documentId: string; direction: "undo" | "redo" }
   | { type: "export"; documentId: string; path: string }

@@ -94,11 +94,15 @@ export function useViewport(v: Viewer) {
   const [pages, setPages] = useState(() => mountedPages(layout, 0, INITIAL_HEIGHT));
   useLayoutEffect(() => {
     const node = root.current!;
-    const observer = new ResizeObserver(() => setHeight(node.clientHeight));
+    const measure = () => {
+      setHeight(node.clientHeight);
+      v.setViewportWidth(node.clientWidth);
+    };
+    const observer = new ResizeObserver(measure);
     observer.observe(node);
-    setHeight(node.clientHeight);
+    measure();
     return () => observer.disconnect();
-  }, []);
+  }, [v.setViewportWidth]);
   useLayoutEffect(() => {
     const node = root.current!;
     const old = position.current;
@@ -122,7 +126,7 @@ export function useViewport(v: Viewer) {
     const { scrollTop: top, clientHeight } = event.currentTarget;
     const old = position.current;
     if (!old || Math.abs(old.top - top) < 1) return;
-    const index = single ? v.pageIndex : currentPage(layout, top, clientHeight);
+    const index = v.draft?.pageIndex ?? (single ? v.pageIndex : currentPage(layout, top, clientHeight));
     position.current = { ...old, top, index };
     if (single) return;
     const range = mountedPages(layout, top, clientHeight);

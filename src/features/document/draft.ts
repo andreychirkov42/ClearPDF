@@ -95,6 +95,8 @@ export function withText(draft: Draft, model: Model, text: string): Model {
   return { ...model, text, original };
 }
 
+export class NarrowFrame extends Error {}
+
 export async function makeEdit(draft: Draft, model: Model): Promise<TextEdit> {
   const { format, text, original } = model;
   const edit = { documentId: draft.id, pageIndex: draft.pageIndex, index: format.indices[0] ?? 0 };
@@ -109,5 +111,6 @@ export async function makeEdit(draft: Draft, model: Model): Promise<TextEdit> {
   const width = draft.pageWidth * format.width;
   const measure = (value: string) => context.measureText(value).width * format.size / MEASURE_SIZE;
   const lines = wrapLines(text, width, measure);
+  if (lines.some(line => measure(line) > width)) throw new NarrowFrame();
   return { ...edit, text: lines.join("\n"), format };
 }

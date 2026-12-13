@@ -1,7 +1,8 @@
+import { matchesText, previewFailure } from "./preview.js";
 import { findOnPage, selectOnPage } from "./find.js";
 import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
-import { isTextEdit, type Point, type TextSelection, type EditRequest, type SessionInfo, type TextEdit, type DocumentInfo, type PageFrame } from "../../shared/contracts.js";
+import { isTextEdit, type Point, type TextSelection, type TextPreview, type EditRequest, type SessionInfo, type TextEdit, type DocumentInfo, type PageFrame } from "../../shared/contracts.js";
 import { loadPdfium, type PdfiumApi } from "./bindings.js";
 import { openSource, memorySource, type PdfSource } from "./read-file.js";
 
@@ -215,6 +216,26 @@ export class PdfDocument {
     return this.describe(this.current);
   }
 
+  preview(edit: TextEdit): TextPreview {
+    if (!isTextEdit(edit)) throw new Error("Проверьте текст и параметры оформления.");
+    const { source } = this.editableDocument(edit.documentId, edit.pageIndex);
+    const result = this.withWorkingCopy(source, working => {
+      try {
+        return withPage(this.api, working, edit.pageIndex, (page): TextPreview => {
+          let isTight = false;
+          const expected = replaceText(this.api, page, edit, working, () => { isTight = true; });
+          const actual = listText(this.api, page, false);
+          if (!matchesText(actual, expected)) return { kind: "font" };
+          return isTight ? { kind: "ok", tight: true } : { kind: "ok" };
+        });
+      } catch (error) {
+        return previewFailure(error);
+      }
+    });
+    source.check();
+    return result;
+  }
+
   saveEdit(edit: TextEdit, path: string) {
     if (!isTextEdit(edit)) throw new Error("Проверьте текст и параметры оформления.");
     const original = this.editableDocument(edit.documentId, edit.pageIndex);
@@ -235,10 +256,18 @@ export class PdfDocument {
     return this.commit(original, bytes, pageIndex, expected);
   }
 
-  private modify(source: PdfSource, { change, pageIndex, documentId }: EditRequest) {
+  private withWorkingCopy<T>(source: PdfSource, use: (working: unknown) => T): T {
     const working = source.load(this.api);
     if (!working) throw new Error("Не удалось создать рабочую копию.");
     try {
+      return use(working);
+    } finally {
+      this.api.closeDocument(working);
+    }
+  }
+
+  private modify(source: PdfSource, { change, pageIndex, documentId }: EditRequest) {
+    return this.withWorkingCopy(source, working => {
       const expected = withPage(this.api, working, pageIndex, page => {
         if (change.kind === "text") {
           const edit = { ...change, pageIndex, documentId };
@@ -249,9 +278,7 @@ export class PdfDocument {
         return undefined;
       });
       return { expected, bytes: serialize(this.api, working) };
-    } finally {
-      this.api.closeDocument(working);
-    }
+    });
   }
 
   private commit(original: OpenDocument, bytes: Buffer, pageIndex: number, expected?: readonly string[], path?: string) {
@@ -262,11 +289,8 @@ export class PdfDocument {
       const pageCount = this.api.getPageCount(handle);
       if (pageCount <= 0) throw new Error("В документе отсутствуют доступные страницы.");
       if (expected) {
-        const actual = withPage(this.api, handle, pageIndex, page => listText(this.api, page));
-        if (pageCount !== original.info.pageCount || actual.length !== expected.length ||
-            actual.some((item, index) => item.text !== expected[index] &&
-              // PDFium collapses consecutive spaces when extracting text, even when their advances are preserved.
-              item.text !== expected[index].replace(/ {2,}/g, " "))) {
+        const actual = withPage(this.api, handle, pageIndex, page => listText(this.api, page, false));
+        if (pageCount !== original.info.pageCount || !matchesText(actual, expected)) {
           throw new Error("Шрифт или структура страницы не позволяют сохранить текст без искажений.");
         }
       }

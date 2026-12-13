@@ -1,3 +1,4 @@
+import { fontError, overflowError } from "./preview.js";
 import { bounds, formatBlock, loadTypeface, outsidePage, overlapArea, textStyle } from "./format.js";
 import { MAX_TEXT_LENGTH, type TextEdit, type TextObject } from "../../shared/contracts.js";
 import type { PdfiumApi } from "./bindings.js";
@@ -18,7 +19,7 @@ function extract(api: PdfiumApi, textPage: unknown, object: unknown): string {
   return buffer.toString("utf16le", 0, length - 2).trimEnd();
 }
 
-export function listText(api: PdfiumApi, page: unknown): TextObject[] {
+export function listText(api: PdfiumApi, page: unknown, includeStyle = true): TextObject[] {
   const count = api.countObjects(page);
   if (count < 0 || count > MAX_PAGE_OBJECTS) throw new Error("Слишком сложная страница для правки текста.");
   const textPage = api.loadText(page);
@@ -33,7 +34,7 @@ export function listText(api: PdfiumApi, page: unknown): TextObject[] {
       const box = bounds(api, page, object);
       if (box.width <= 0 || box.height <= 0) continue;
       if (items.length >= MAX_TEXT_OBJECTS) throw new Error("Слишком много фрагментов текста на странице.");
-      items.push({ index, text, ...box, style: textStyle(api, page, object) });
+      items.push({ index, text, ...box, style: includeStyle ? textStyle(api, page, object) : undefined });
     }
     return items;
   } finally {
@@ -72,19 +73,19 @@ function substituteFont(api: PdfiumApi, page: unknown, document: unknown, index:
   return object;
 }
 
-export function replaceText(api: PdfiumApi, page: unknown, edit: TextEdit, document: unknown) {
-  const items = listText(api, page);
-  if (edit.format) return formatBlock({ api, page, document, items, format: edit.format }, edit.text);
+export function replaceText(api: PdfiumApi, page: unknown, edit: TextEdit, document: unknown, onTight?: () => void) {
+  const items = listText(api, page, !!edit.format);
+  if (edit.format) return formatBlock({ api, page, document, items, format: edit.format, onTight }, edit.text);
   const old = items.find(item => item.index === edit.index);
   if (!old) throw new Error("Выберите доступный текстовый фрагмент.");
   const source = api.objectAt(page, edit.index);
   const object = edit.substitute === true ? substituteFont(api, page, document, edit.index, source) : source;
   const bytes = Buffer.from(edit.text.trimEnd() + "\0", "utf16le");
-  if (!api.setText(object, bytes)) throw new Error("Не удалось изменить текст в этом шрифте.");
+  if (!api.setText(object, bytes)) throw fontError();
   const changed = bounds(api, page, object);
-  if (outsidePage(changed) || items.some(item => item !== old && overlapArea(changed, item) > overlapArea(old, item) + Number.EPSILON)) {
-    throw new Error("Текст не помещается на странице или перекрывает соседнюю строку. Сократите его.");
-  }
+  const conflict = items.find(item =>
+    item !== old && overlapArea(changed, item) > overlapArea(old, item) + Number.EPSILON);
+  if (outsidePage(changed) || conflict) throw overflowError(conflict);
   if (!api.generate(page)) throw new Error("Не удалось обновить страницу.");
   return items.map(item => item === old ? edit.text.trimEnd() : item.text);
 }

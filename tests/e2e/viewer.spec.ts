@@ -97,9 +97,11 @@ test("rejects malformed IPC render requests without exposing Node to the page", 
   const result = await page.evaluate(async () => ({
     hasNode: typeof (window as unknown as { require?: unknown }).require !== "undefined",
     result: await window.clearPdf!.renderPage("invalid", -1, 100_000),
+    preview: await window.clearPdf!.previewText({ documentId: "invalid", index: -1, pageIndex: 0, text: "" }),
   }));
   expect(result.hasNode).toBe(false);
   expect(result.result.ok).toBe(false);
+  expect(result.preview.ok).toBe(false);
 });
 
 test("reopens a document after the PDFium worker crashes", async () => {
@@ -154,7 +156,7 @@ test("edits a selected text object and opens the saved copy", async () => {
   await app.evaluate(({ dialog }) => {
     dialog.showSaveDialog = async () => ({ canceled: true, filePath: "" });
   });
-  const save = page.locator(".format-bar").getByRole("button", { name: "Сохранить копию", exact: true });
+  const save = page.locator("header").getByRole("button", { name: "Сохранить копию", exact: true });
   await save.click();
   await expect(field).toHaveValue("Invoice 2026");
   await app.evaluate(({ dialog }, path) => {
@@ -280,6 +282,74 @@ test("inserts formatted text on the page and retains the original text after exp
   });
   expect(hasBlueText).toBe(true);
   expect(readFileSync(filePath).equals(createTestPdf())).toBe(true);
+});
+
+async function startDraft(label: string, content?: string) {
+  if (content) writeFileSync(filePath, createTestPdf(content));
+  await selectFile(filePath);
+  await button("Изменить текст").click();
+  await firstObject(label).click();
+  await expect(inlineField()).toHaveValue(label);
+  return inlineField();
+}
+
+test("preflight offers DejaVu Sans for Cyrillic missing from the original Helvetica", async () => {
+  const field = await startDraft("ClearPDF native test");
+  const font = page.getByLabel("Шрифт", { exact: true });
+  await field.fill("Привет");
+  await expect(font).toHaveValue("original");
+  await expect(page.locator(".draft-notice")).toBeVisible();
+  await button("Выбрать DejaVu Sans").click();
+  await expect(font).toHaveValue("sans");
+  await expect(page.locator(".draft-notice")).toBeHidden();
+  await expect(field).toBeFocused();
+  await button("Применить").click();
+  await expect(firstObject("Привет")).toBeVisible();
+  await expect(firstObject("ClearPDF native test")).toHaveCount(0);
+});
+
+test("preflight fits two edited lines above the untouched neighbouring line", async () => {
+  // At 20 pt and 1.25 leading, the new baseline is 125 pt, inside the neighbour's glyphs.
+  const field = await startDraft("Heading", "BT /F1 20 Tf 24 150 Td (Heading) Tj ET\n" +
+    "BT /F1 12 Tf 24 122 Td (Protected) Tj ET");
+  const size = page.getByLabel("Размер шрифта", { exact: true });
+  const originalSize = Number(await size.inputValue());
+  await field.fill("Top");
+  await field.press("End");
+  await field.press("Enter");
+  await page.keyboard.insertText("Next");
+  await expect(page.locator(".draft-notice")).toBeVisible();
+  await expect(firstSheet().locator(".draft-conflict")).toBeVisible();
+  await expect(button("Применить")).toBeDisabled();
+  await button("Подогнать размер").click();
+  await expect.poll(async () => Number(await size.inputValue())).toBeLessThan(originalSize);
+  await expect(page.locator(".draft-notice")).toBeHidden();
+  await expect(field).toBeFocused();
+  await button("Применить").click();
+  for (const label of ["Top", "Next", "Protected"]) await expect(firstObject(label)).toBeVisible();
+  await expect(firstObject("Heading")).toHaveCount(0);
+  const added = await firstObject("Next").boundingBox();
+  const neighbour = await firstObject("Protected").boundingBox();
+  expect(added!.y + added!.height).toBeLessThanOrEqual(neighbour!.y);
+});
+
+test("preflight keeps an overflowing draft on Ctrl+Enter and clears the error after correction", async () => {
+  const field = await startDraft("Seed", "BT /F1 20 Tf 24 15 Td (Seed) Tj ET");
+  const notice = page.locator(".draft-notice");
+  await field.fill("One\nTwo");
+  await expect(notice).toBeVisible();
+  await field.press("Control+Enter");
+  await expect(field).toHaveValue("One\nTwo");
+  await expect(notice).toBeVisible();
+  await expect(button("Отменить")).toBeDisabled();
+  await field.fill("One");
+  await expect(notice).toBeHidden();
+  await button("Применить").click();
+  await expect(firstObject("One")).toBeVisible();
+  await button("Отменить").click();
+  await button("Изменить текст").click();
+  await expect(firstObject("Seed")).toBeVisible();
+  await expect(firstObject("One")).toHaveCount(0);
 });
 
 function button(name: string) {
@@ -411,11 +481,115 @@ test("ignores Ctrl+S on an unchanged multi-object line", async () => {
   await firstObject("One").click();
   const field = inlineField();
   await expect(field).toHaveValue("One Two");
-  await expect(page.locator(".format-bar").getByRole("button", { name: "Сохранить копию" })).toBeDisabled();
+  await expect(page.locator("header").getByRole("button", { name: "Сохранить копию" })).toBeDisabled();
   await field.press("Control+s");
   await field.press("Escape");
   await expect(field).toHaveCount(0);
   await expect(page.locator(".document-title")).toHaveText("Договор.pdf");
   await expect(firstObject("One")).toBeVisible();
   await expect(firstObject("Two")).toBeVisible();
+});
+
+test("reflows a paragraph on request while preserving the other column and new hard breaks", async () => {
+  const field = await startDraft("Total", "BT /F1 14 Tf 24 154 Td (Total) Tj ET\n" +
+    "BT /F1 14 Tf 190 154 Td (Other) Tj ET\nBT /F1 14 Tf 24 136 Td (amount) Tj ET");
+  await page.getByLabel("Область правки", { exact: true }).selectOption("paragraph");
+  await expect(field).toHaveValue("Total\namount");
+  await button("Объединить строки").click();
+  await expect(field).toHaveValue("Total amount");
+  await expect(field).toBeFocused();
+  await field.press("End");
+  await field.press("Enter");
+  await page.keyboard.insertText("2026");
+  await field.press("Control+Enter");
+  await expect(firstObject("Total amount")).toBeVisible();
+  await expect(firstObject("2026")).toBeVisible();
+  await expect(firstObject("Other")).toBeVisible();
+  await expect(firstObject("amount")).toHaveCount(0);
+});
+
+test("keeps the window toolbar and the page stable across narrow and wide editing modes", async () => {
+  test.slow();
+  const longName = join(directory, "Соглашение об оказании услуг и выполнении проектных работ на декабрь 2026 года.pdf");
+  writeFileSync(longName, createTestPdf("BT /F1 14 Tf 24 154 Td (Total) Tj ET\nBT /F1 14 Tf 24 136 Td (amount) Tj ET"));
+  await selectFile(longName);
+  await expect(currentCanvas()).toBeVisible();
+  for (const width of [800, 960, 1280]) {
+    await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 650), width);
+    await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width);
+    await expect.poll(() => page.locator(".workspace").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    const save = page.locator("header button[title*='Ctrl+S']");
+    const original = await save.boundingBox();
+    const sheet = await firstSheet().boundingBox();
+    await expect(page.locator("header")).toHaveCSS("height", "48px");
+    await button("Изменить текст").click();
+    await firstObject("Total").click();
+    await page.getByLabel("Область правки", { exact: true }).selectOption("paragraph");
+    await expect(save).toBeVisible();
+    const arrows = await page.locator(".font-tools select").evaluateAll(nodes =>
+      nodes.every(el => getComputedStyle(el).backgroundImage !== "none"));
+    expect(arrows).toBe(true);
+    const fitsFontName = await page.getByLabel("Шрифт", { exact: true }).evaluate(el => {
+      const style = getComputedStyle(el);
+      const canvas = document.createElement("canvas").getContext("2d")!;
+      canvas.font = style.fontSize + " " + style.fontFamily;
+      const available = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      return canvas.measureText("PDF · DejaVu Sans").width <= available;
+    });
+    expect(fitsFontName).toBe(true);
+    expect(await save.boundingBox()).toEqual(original);
+    expect(await firstSheet().boundingBox()).toEqual(sheet);
+    const overlaps = await page.evaluate(() => {
+      const collisions: string[] = [];
+      for (const bar of document.querySelectorAll("header, .format-bar")) {
+        const controls = Array.from(bar.querySelectorAll("button, input, select"));
+        const rects = controls.map(el => el.getBoundingClientRect());
+        const edge = bar.matches("header") ? window.innerWidth - 135 : window.innerWidth;
+        rects.forEach((rect, index) => {
+          if (rect.left < 0 || rect.right > edge || (index && rect.left < rects[index - 1].right - 1)) {
+            collisions.push(controls[index].getAttribute("aria-label") ?? "?");
+          }
+        });
+      }
+      return collisions;
+    });
+    expect(overlaps).toEqual([]);
+    await inlineField().press("Escape");
+    await button("Завершить правку").click();
+  }
+});
+
+test("resizes an active draft with the page and retains manual zoom on subsequent resizes", async () => {
+  const field = await startDraft("ClearPDF native test");
+  const width = async () => (await currentCanvas().boundingBox())!.width;
+  const before = await width();
+  const start = await field.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
+  const resize = (width: number) => app.evaluate(({ BrowserWindow }, w) =>
+    BrowserWindow.getAllWindows()[0].setContentSize(w, 650), width);
+  await resize(800);
+  await expect.poll(width).toBeLessThan(before);
+  await expect.poll(async () => field.evaluate(el => parseFloat(getComputedStyle(el).fontSize)))
+    .toBeCloseTo(start * (await width()) / before, 1);
+  await field.press("Escape");
+  await button("Увеличить масштаб").click();
+  const manual = await width();
+  await resize(1280);
+  await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(1280);
+  expect(await width()).toBe(manual);
+  await button("По ширине").click();
+  await expect.poll(width).toBeGreaterThan(manual);
+  await resize(800);
+  await expect.poll(width).toBeLessThan(manual);
+});
+
+test("keeps a bottom line visible when the editor window becomes shorter", async () => {
+  const field = await startDraft("Total", "BT /F1 14 Tf 24 12 Td (Total) Tj ET");
+  await field.fill("Total sum");
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1280, 600));
+  await expect.poll(() => page.evaluate(() => window.innerHeight)).toBe(600);
+  await expect(field).toBeInViewport({ ratio: 0.99 });
+  await expect(field).toHaveValue("Total sum");
+  const select = page.getByLabel("Шрифт", { exact: true });
+  await expect(select.locator("option[value='original']")).toContainText("PDF");
+  await expect(select).toHaveCSS("padding-right", "23px");
 });

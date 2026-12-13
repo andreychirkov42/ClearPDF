@@ -18,6 +18,7 @@ const api: ClearPdfApi = {
   find: (id, index, query, start) => ipcRenderer.invoke("document:find", id, index, query, start),
   images: (id, index) => ipcRenderer.invoke("document:images", id, index),
   textObjects: (id, index) => ipcRenderer.invoke("document:text", id, index),
+  previewText: edit => ipcRenderer.invoke("document:preview", edit),
   saveEdit: edit => ipcRenderer.invoke("document:save", edit),
   openDocument: () => ipcRenderer.invoke("document:open"),
   renderPage: (documentId, pageIndex, width) =>

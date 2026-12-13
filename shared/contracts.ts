@@ -33,6 +33,7 @@ export interface ClearPdfApi {
   find(id: string, pageIndex: number, query: string, start: number): Promise<Result<SearchHit | null>>;
   images(id: string, index: number): Promise<Result<readonly ImageObject[]>>;
   textObjects(documentId: string, pageIndex: number): Promise<Result<readonly TextObject[]>>;
+  previewText(edit: TextEdit): Promise<Result<TextPreview>>;
   saveEdit(edit: TextEdit): Promise<Result<SessionInfo | null>>;
   openDocument(): Promise<Result<SessionInfo | null>>;
   renderPage(documentId: string, pageIndex: number, width: number): Promise<Result<PageFrame>>;
@@ -71,6 +72,11 @@ export interface TextObject {
   readonly width: number;
   readonly height: number;
 }
+
+export type TextPreview =
+  | { kind: "ok"; tight?: boolean }
+  | { kind: "font" }
+  | { kind: "overflow"; conflict?: Box };
 
 export interface TextEdit {
   readonly format?: TextFormat;

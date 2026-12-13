@@ -14,7 +14,10 @@ export type Viewer = ReturnType<typeof useDocument>;
 export function useDocument() {
   const [document, setDocument] = useState<SessionInfo | null>(null);
   const [pageIndex, setPageIndex] = useState(0);
-  const [zoom, setZoom] = useState(1);
+  const [zoomMode, setZoom] = useState<"auto" | "width" | number>("auto");
+  const [viewportWidth, setViewportWidth] = useState(PAGE_WIDTH + PAGE_MARGIN);
+  const fitted = Math.max(MIN, Math.min(MAX, (viewportWidth - PAGE_MARGIN) / PAGE_WIDTH));
+  const zoom = typeof zoomMode === "number" ? zoomMode : zoomMode === "width" ? fitted : Math.min(1, fitted);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [tool, setTool] = useState<Tool>("view");
   const [isWorking, setWorking] = useState(false);
@@ -35,15 +38,14 @@ export function useDocument() {
   };
   const scale = (value: number) => setZoom(Math.max(MIN, Math.min(MAX, value)));
   const run = createRunner({ lock, setWorking, setError, setDocument, setPageIndex, setTool });
-  const open = async () => { if (await run(api => api.openDocument(), 0)) { scale(1); go(0); } };
+  const open = async () => { if (await run(api => api.openDocument(), 0)) { setZoom("auto"); go(0); } };
   const save = () => run(api => api.saveCopy(id), pageIndex);
   const apply = (change: Change, index = pageIndex) => {
     const target = change.kind === "pages" && change.action === "move" ? change.target : undefined;
     return run(api => api.apply({ documentId: id, pageIndex: index, change }), target ?? index);
   };
   const history = (direction: "undo" | "redo") => run(api => api.history(id, direction), pageIndex);
-  const fit = () => scale(((window.document.querySelector(".workspace")?.clientWidth ?? PAGE_WIDTH) -
-    PAGE_MARGIN) / PAGE_WIDTH);
+  const fit = () => setZoom("width");
   const begin = (value: Draft) => {
     if (isWorking || draft || value.id !== document?.id || document.isReadOnly) return;
     setError(null);
@@ -52,7 +54,7 @@ export function useDocument() {
     setTool("text");
   };
   const viewer = {
-    begin, draft, setDraft,
+    begin, draft, setDraft, setViewportWidth, isFitted: zoomMode === "width",
     jump, setPageIndex, isContinuous, setContinuous, cssWidth: Math.round(PAGE_WIDTH * zoom),
     document, pageIndex, zoom, error, open, apply, save, history, run, tool, setTool, setError, go,
     previous: () => go(pageIndex - 1), next: () => go(pageIndex + 1), fit, reset: () => scale(1),

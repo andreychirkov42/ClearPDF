@@ -8,6 +8,7 @@ import { Sidebar } from "./features/document/Sidebar";
 
 export function App() {
   const v = useDocument();
+  const [saveHost, setSaveHost] = useState<HTMLDivElement | null>(null);
   const [isPanel, showPanel] = useState(true);
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     try { return localStorage.getItem("clearpdf-theme") === "light" ? "light" : "dark"; }
@@ -21,12 +22,12 @@ export function App() {
   const isDark = theme === "dark";
   const label = isDark ? "Светлая тема" : "Тёмная тема";
   return <div className="application" data-theme={theme}>
-    <Header viewer={v}>
+    <Header viewer={v} saveRef={setSaveHost}>
       <button title={label} aria-label={label} onClick={() => setTheme(isDark ? "light" : "dark")}>
         {isDark ? <Sun /> : <Moon />}
       </button>
     </Header>
-    {v.draft ? <InlineEditor viewer={v} draft={v.draft} /> :
+    {v.draft ? <InlineEditor saveHost={saveHost} viewer={v} draft={v.draft} /> :
       <DocumentToolbar viewer={v} isPanel={isPanel} toggle={() => showPanel(!isPanel)} />}
     {v.error && <div className="error" role="alert">{v.error}
       <button onClick={() => v.setError(null)} aria-label="Закрыть сообщение"><X /></button></div>}
@@ -49,7 +50,9 @@ const hints = {
   note: "Щёлкните в нужном месте", highlight: "Выделите область мышью", search: "Enter — далее",
 };
 
-function Header({ viewer: v, children }: { viewer: Viewer; children: React.ReactNode }) {
+function Header({ viewer: v, children, saveRef }: {
+  viewer: Viewer; children: React.ReactNode; saveRef: React.Ref<HTMLDivElement>;
+}) {
   const doc = v.document;
   const locked = v.isBusy || !!v.draft;
   return <header>
@@ -57,18 +60,22 @@ function Header({ viewer: v, children }: { viewer: Viewer; children: React.React
     {doc && <>
       <div className="divider" />
       <button onClick={v.open} disabled={locked} title="Открыть PDF · Ctrl+O" aria-label="Открыть PDF"><FolderOpen /></button>
+      {doc.isReadOnly && <LockKeyhole className="read-only" aria-label="Только просмотр" />}
       <div className="document-title" title={doc.name}>{doc.name}</div>
-      {doc.isDirty && <span className="dirty" title="Есть несохранённые изменения">Изменён</span>}
+      {doc.isDirty && <span className="dirty" title="Есть несохранённые изменения" aria-label="Документ изменён" />}
       <div className="spacer" />
       <button onClick={() => v.history("undo")} disabled={locked || !doc.canUndo} aria-label="Отменить"
         title="Отменить · Ctrl+Z"><Undo2 /></button>
       <button onClick={() => v.history("redo")} disabled={locked || !doc.canRedo} aria-label="Повторить"
         title="Повторить · Ctrl+Y"><Redo2 /></button>
-      {!v.draft && <button className="primary" aria-label="Сохранить PDF" title="Сохранить под новым именем · Ctrl+S"
-        onClick={v.save} disabled={v.isBusy || doc.isReadOnly}><Save />Сохранить копию</button>}
+      <div className="divider" />
+      <div ref={saveRef} className="save-slot">
+        {!v.draft && <button className="primary" aria-label="Сохранить PDF" title="Сохранить под новым именем · Ctrl+S"
+          onClick={v.save} disabled={v.isBusy || doc.isReadOnly}><Save /><span>Сохранить копию</span></button>}
+      </div>
     </>}
     {!doc && <div className="local"><LockKeyhole />Файлы остаются на компьютере</div>}
-    <div className="divider" />{children}
+    {children}
   </header>;
 }
 

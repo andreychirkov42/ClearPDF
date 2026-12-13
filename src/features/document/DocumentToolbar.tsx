@@ -17,8 +17,8 @@ export function DocumentToolbar({ viewer: v, isPanel, toggle }: {
       <MousePointer2 /></button>
     {!doc.isReadOnly && tools.map(([tool, title, Icon]) => {
       const name = tool === "text" && v.tool === tool ? "Завершить правку" : title;
-      return <button key={tool} aria-label={name} title={name} disabled={v.isBusy} aria-pressed={v.tool === tool}
-        onClick={() => select(tool)}><Icon /><span>{name}</span></button>;
+      return <button key={tool} data-tool={tool} aria-label={name} title={name} disabled={v.isBusy} aria-pressed={v.tool === tool}
+        onClick={() => select(tool)}><Icon /><span>{tool === "text" && v.tool === tool ? "Завершить" : title}</span></button>;
     })}
     <div className="spacer" />
     <button aria-pressed={v.isContinuous} aria-label="Непрерывная прокрутка"
@@ -27,10 +27,12 @@ export function DocumentToolbar({ viewer: v, isPanel, toggle }: {
     <button title="Поиск · Ctrl+F" aria-label="Поиск" aria-pressed={v.tool === "search"}
       onClick={() => select("search")}><Search /></button>
     <div className="divider" />
-    <button aria-label="Уменьшить масштаб" disabled={!v.canZoomOut || v.isBusy} onClick={v.zoomOut}><Minus /></button>
-    <button title="Исходный масштаб" onClick={v.reset}>{Math.round(v.zoom * 100)}%</button>
-    <button aria-label="Увеличить масштаб" disabled={!v.canZoomIn || v.isBusy} onClick={v.zoomIn}><Plus /></button>
-    <button aria-label="По ширине" title="По ширине" onClick={v.fit}><ArrowLeftRight /></button>
+    <div className="zoom-tools">
+      <button title="Уменьшить масштаб" aria-label="Уменьшить масштаб" disabled={!v.canZoomOut || v.isBusy} onClick={v.zoomOut}><Minus /></button>
+      <button title="Исходный масштаб" onClick={v.reset}>{Math.round(v.zoom * 100)}%</button>
+      <button title="Увеличить масштаб" aria-label="Увеличить масштаб" disabled={!v.canZoomIn || v.isBusy} onClick={v.zoomIn}><Plus /></button>
+    </div>
+    <button aria-label="По ширине" title="По ширине" aria-pressed={v.isFitted} onClick={v.fit}><ArrowLeftRight /></button>
   </nav>;
 }
 

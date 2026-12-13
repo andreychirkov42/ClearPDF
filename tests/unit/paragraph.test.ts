@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isTextEdit, type TextObject, type TextFormat } from "../../shared/contracts";
-import { blockFor, wrapLines } from "../../src/features/document/paragraph";
+import { blockFor, wrapLines, joinRows } from "../../src/features/document/paragraph";
 
 const format: TextFormat = {
   indices: [1, 2], family: "sans", color: "#0033ff", size: 12, bold: true, italic: false,
@@ -50,4 +50,11 @@ describe("editing a PDF paragraph", () => {
     expect(blockFor(items, items[1], "line", 0.75).text).toBe("Новый текст");
     expect(blockFor(items, items[1], "fragment", 0.75).text).toBe("текст");
   });
+});
+
+it("joins selected lines without removing hyphens, punctuation or paragraph breaks", () => {
+  expect(joinRows("  Смета  \n  на май\n2026 года")).toBe("  Смета на май 2026 года");
+  expect(joinRows("северо-\nзападный\n, регион")).toBe("северо-западный, регион");
+  expect(joinRows("Итого\n\nНовая\nстрока")).toBe("Итого\n\nНовая строка");
+  expect(joinRows("15 000\nруб.")).toBe("15 000 руб.");
 });

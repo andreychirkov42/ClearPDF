@@ -108,3 +108,16 @@ export function wrapLines(text: string, width: number, measure: (line: string) =
   }
   return result;
 }
+
+export function joinRows(text: string) {
+  const rows = text.split("\n");
+  return rows.map((row, index) => {
+    const next = rows[index + 1];
+    const current = rows[index - 1]?.trim() ? row.trimStart() : row;
+    if (next === undefined) return current;
+    if (!current.trim() || !next.trim()) return current + "\n";
+    const left = current.trimEnd();
+    const connected = /[\p{L}\p{N}][-‐‑]$/u.test(left) || /^[,.:;!?%»)\]]/u.test(next.trimStart());
+    return left + (connected ? "" : " ");
+  }).join("");
+}
