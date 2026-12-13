@@ -1,6 +1,6 @@
 import { MAX_FRAGMENTS, MAX_LINES, type Box, type TextObject } from "../../../shared/contracts";
 
-export type Scope = "fragment" | "line" | "paragraph";
+export type Scope = "fragment" | "line" | "paragraph" | "flow";
 export type Block = Box & { items: readonly TextObject[]; text: string };
 
 const SIZE_EPSILON = 0.06;

@@ -5,6 +5,7 @@ import { type TextEdit, MAX_FONT, MAX_PARAGRAPH, MIN_FONT, type TextFormat } fro
 import { faceName, startModel, withText, type Draft, type Face, type Model } from "./draft";
 import type { Viewer } from "./useDocument";
 import { joinRows, type Scope } from "./paragraph";
+import { FlowPreviewBar } from "./FlowPreview";
 import { useDraftPreview } from "./DraftPreview";
 import { restyle } from "./suggestions";
 import { characterAt, fragmentStart, type CaretPoint } from "./caret";
@@ -39,7 +40,7 @@ export function InlineEditor({ viewer: v, draft, saveHost }: Props) {
     set(withText(draft, model, value));
   };
   const submit = useSubmission(v, isDirty, isBusy, prepare, preview, close);
-  useTextFlow({ draft, model, isBusy, canFormat, change, leave: point => void submit(false, point) });
+  useTextFlow({ draft, model, flow: preview.flow, isBusy, canFormat, change, leave: point => void submit(false, point) });
   useKeys({ isBusy, close, submit, change, canFormat, format, viewer: v, isDirty });
   return <>
     <nav className="toolbar format-bar" aria-label="Формат текста">
@@ -52,6 +53,8 @@ export function InlineEditor({ viewer: v, draft, saveHost }: Props) {
       <Save /><span>Сохранить копию</span>
     </button>, saveHost)}
     {preview.banner}
+    {preview.flow && <FlowPreviewBar draft={draft} flow={preview.flow} isBusy={isBusy}
+      onContinue={point => void submit(false, point, !point)} />}
     {createPortal(<EditorField cssWidth={v.cssWidth} {...{ model, draft, isBusy, updateText }} />, draft.sheet)}
   </>;
 }
@@ -59,21 +62,26 @@ export function InlineEditor({ viewer: v, draft, saveHost }: Props) {
 function useSubmission(v: Viewer, isDirty: boolean, isBusy: boolean, prepare: (value: boolean) => void,
   preview: ReturnType<typeof useDraftPreview>, close: () => void) {
   const pending = useRef(false);
-  return async (save: boolean, point?: CaretPoint | null) => {
+  return async (save: boolean, point?: CaretPoint | null, shouldContinue = false) => {
     if (pending.current || isBusy || preview.hasIssue) return;
     if (!isDirty && (save ? !v.document?.isDirty : point === undefined)) return;
     pending.current = true;
     prepare(true);
     try {
-      if (isDirty) {
-        const edit = await preview.submitEdit();
-        if (!edit || !await commit(v, edit, save)) return;
+      const report = isDirty ? await preview.submitEdit() : undefined;
+      if (report) {
+        if (!report.edit || !await commit(v, report.edit, save)) return;
       } else if (save && !await v.save()) return;
       close();
       v.setTool(save ? "view" : "text");
-      if (point) {
-        v.setPageIndex(point.pageIndex);
-        v.queueCaret(point);
+      if (shouldContinue && report?.flow?.continuation) {
+        v.setPageIndex(report.flow.continuation.pageIndex);
+      } else if (point) {
+        const move = report?.flow?.moves.find(item => item.index === point.sourceIndex);
+        const item = v.draft?.items.find(i => i.index === point.sourceIndex);
+        const target = move && item ? { ...point, pageIndex: move.pageIndex, y: move.y + item.height / 2 } : point;
+        v.setPageIndex(target.pageIndex);
+        v.queueCaret(target);
       }
     } catch {
       v.setError("Не удалось подготовить текст. Проверьте выбранный шрифт.");
@@ -145,7 +153,7 @@ function Options({ draft, model, set, change, isDirty, canFormat, isBusy }: Cont
     {!draft.origin && <select aria-label="Область правки" title="Область правки" value={scope}
       disabled={isDirty} onChange={e => set(startModel(draft, e.target.value as Scope))}>
       <option value="fragment">Фрагмент</option><option value="line">Строка</option>
-      <option value="paragraph">Абзац</option>
+      <option value="paragraph">Абзац</option><option value="flow">Колонка</option>
     </select>}
     <select aria-label="Шрифт" title={original ? (draft.target?.style?.family || "Исходный шрифт") : "Шрифт"} value={original ? "original" : format.family}
       onChange={e => updateFace(e.target.value as Face)}>
@@ -269,7 +277,7 @@ function EditorField({ model, draft, isBusy, updateText, cssWidth }: Pick<Contro
     const resize = () => {
       if (!input.isConnected) return;
       input.style.height = "auto";
-      input.style.height = Math.max(input.scrollHeight, block.height * draft.sheet.clientHeight) + "px";
+      input.style.height = input.scrollHeight + "px";
     };
     resize();
     if (document.fonts.status === "loading") void document.fonts.ready.then(resize);

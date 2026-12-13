@@ -518,6 +518,12 @@ test("keeps the window toolbar and the page stable across narrow and wide editin
     await app.evaluate(({ BrowserWindow }, w) => BrowserWindow.getAllWindows()[0].setContentSize(w, 650), width);
     await expect.poll(() => page.evaluate(() => window.innerWidth)).toBe(width);
     await expect.poll(() => page.locator(".workspace").evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+    // The window can grow a frame before the ResizeObserver updates the fitted sheet.
+    const maxSheetWidth = 820;
+    const pageMargins = 56;
+    const available = await page.locator(".workspace").evaluate(el => el.clientWidth);
+    const fitted = Math.min(maxSheetWidth, available - pageMargins);
+    await expect.poll(() => firstSheet().evaluate(el => el.clientWidth)).toBe(fitted);
     const save = page.locator("header button[title*='Ctrl+S']");
     const original = await save.boundingBox();
     const sheet = await firstSheet().boundingBox();

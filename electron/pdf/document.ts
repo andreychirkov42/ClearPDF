@@ -1,3 +1,4 @@
+import { checkFlow, reflow, type CheckedPages } from "./flow.js";
 import { matchesText, previewFailure } from "./preview.js";
 import { findOnPage, selectOnPage } from "./find.js";
 import { randomUUID } from "node:crypto";
@@ -21,6 +22,8 @@ const MAX_RENDER_PIXELS = 16 * 1024 * 1024;
 const PIXEL_BYTES = 4;
 const BITMAP_BGRA = 4;
 const RENDER_ANNOTATIONS_RGBA = 0x01 | 0x10;
+const PREVIEW_WIDTH = 480;
+const PREVIEW_PIXEL_LIMIT = 800_000;
 const WHITE = 0xffffffff;
 let isRuntimeActive = false;
 
@@ -221,6 +224,18 @@ export class PdfDocument {
     const { source } = this.editableDocument(edit.documentId, edit.pageIndex);
     const result = this.withWorkingCopy(source, working => {
       try {
+        if (edit.format?.flow) {
+          const { flow } = reflow(this.api, working, edit);
+          if (flow.lastPage === edit.pageIndex) return { kind: "ok" as const, flow };
+          const isPull = flow.returned.length > 0;
+          const next = isPull ? edit.pageIndex : edit.pageIndex + 1;
+          const continuation = withPage(this.api, working, next, page => {
+            const ratio = this.api.getPageHeight(page) / this.api.getPageWidth(page);
+            const width = Math.min(PREVIEW_WIDTH, Math.floor(Math.sqrt(PREVIEW_PIXEL_LIMIT / ratio)));
+            if (width > 0) return this.renderLoadedPage(page, edit.documentId, next, width);
+          });
+          return { kind: "ok" as const, flow: isPull ? { ...flow, previous: continuation } : { ...flow, continuation } };
+        }
         return withPage(this.api, working, edit.pageIndex, (page): TextPreview => {
           let isTight = false;
           const expected = replaceText(this.api, page, edit, working, () => { isTight = true; });
@@ -268,6 +283,12 @@ export class PdfDocument {
 
   private modify(source: PdfSource, { change, pageIndex, documentId }: EditRequest) {
     return this.withWorkingCopy(source, working => {
+      if (change.kind === "text" && change.format?.flow) {
+        const input = { ...change, documentId, pageIndex };
+        if (!isTextEdit(input)) throw new Error("Проверьте параметры переноса.");
+        const { expected } = reflow(this.api, working, input);
+        return { expected, bytes: serialize(this.api, working) };
+      }
       const expected = withPage(this.api, working, pageIndex, page => {
         if (change.kind === "text") {
           const edit = { ...change, pageIndex, documentId };
@@ -281,14 +302,15 @@ export class PdfDocument {
     });
   }
 
-  private commit(original: OpenDocument, bytes: Buffer, pageIndex: number, expected?: readonly string[], path?: string) {
+  private commit(original: OpenDocument, bytes: Buffer, pageIndex: number, expected?: readonly string[] | CheckedPages, path?: string) {
     const source = memorySource(bytes);
     const handle = source.load(this.api);
     if (!handle) throw new Error("Не удалось прочитать изменённый документ.");
     try {
       const pageCount = this.api.getPageCount(handle);
       if (pageCount <= 0) throw new Error("В документе отсутствуют доступные страницы.");
-      if (expected) {
+      if (expected && "pages" in expected) checkFlow(this.api, handle, expected);
+      else if (expected) {
         const actual = withPage(this.api, handle, pageIndex, page => listText(this.api, page, false));
         if (pageCount !== original.info.pageCount || !matchesText(actual, expected)) {
           throw new Error("Шрифт или структура страницы не позволяют сохранить текст без искажений.");

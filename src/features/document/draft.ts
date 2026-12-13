@@ -1,5 +1,5 @@
 import { MAX_FONT, MIN_FONT, type Box, type Point, type TextObject, type TextFormat, type TextEdit } from "../../../shared/contracts";
-import { blockFor, wrapLines, type Block, type Scope } from "./paragraph";
+import { blockFor, joinRows, wrapLines, type Block, type Scope } from "./paragraph";
 
 export interface Draft {
   readonly id: string;
@@ -53,8 +53,9 @@ function familyFor(name: string) {
 
 export function startModel(draft: Draft, scope: Scope = "line"): Model {
   const { target, items, pageWidth, pageHeight, origin } = draft;
-  const block: Block = target ? blockFor(items, target, scope, pageWidth / pageHeight) :
+  const selected: Block = target ? blockFor(items, target, scope, pageWidth / pageHeight) :
     { items: [], x: origin!.x, y: origin!.y, width: 0, height: 0, text: "" };
+  const block = scope === "flow" ? { ...selected, text: joinRows(selected.text) } : selected;
   const first = block.items[0];
   const style = first?.style;
   const size = Math.round((style?.size ?? DEFAULT_SIZE) * SIZE_PRECISION) / SIZE_PRECISION;
@@ -100,7 +101,10 @@ export function withText(draft: Draft, model: Model, text: string): Model {
 export class NarrowFrame extends Error {}
 
 export async function makeEdit(draft: Draft, model: Model): Promise<TextEdit> {
-  const { format, text, original } = model;
+  const { text, original, scope, block } = model;
+  const canFlow = !draft.origin && !!draft.target?.style?.horizontal && scope !== "fragment";
+  const format: TextFormat = !canFlow ? model.format :
+    { ...model.format, flow: scope === "flow" ? "column" : "auto" };
   const edit = { documentId: draft.id, pageIndex: draft.pageIndex, index: format.indices[0] ?? 0 };
   if (original && text.trim() && !text.includes("\n")) return { ...edit, text };
   if (!text.trim()) return { ...edit, text: "", format };
@@ -114,5 +118,6 @@ export async function makeEdit(draft: Draft, model: Model): Promise<TextEdit> {
   const measure = (value: string) => context.measureText(value).width * format.size / MEASURE_SIZE;
   const lines = wrapLines(text, width, measure);
   if (lines.some(line => measure(line) > width)) throw new NarrowFrame();
-  return { ...edit, text: lines.join("\n"), format };
+  const isSingle = lines.length === 1 && !block.text.includes("\n") && block.items.length === 1;
+  return { ...edit, text: lines.join("\n"), format: isSingle ? model.format : format };
 }

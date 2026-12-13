@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { TriangleAlert } from "lucide-react";
-import { isTextEdit, MIN_FONT, MAX_FONT, MAX_LINES, type Box, type TextEdit } from "../../../shared/contracts";
+import { isTextEdit, MIN_FONT, MAX_FONT, MAX_LINES, type Box, type FlowPreview, type TextEdit } from "../../../shared/contracts";
 import { makeEdit, NarrowFrame, type Draft, type Model } from "./draft";
 import { families, findSize, suggestFont, type Check } from "./suggestions";
 
@@ -15,7 +15,7 @@ interface Notice {
   canRetry?: boolean;
 }
 
-type Report = { edit: TextEdit; notice?: never } | { notice: Notice; edit?: never };
+type Report = { edit: TextEdit; flow?: FlowPreview; notice?: never } | { notice: Notice; edit?: never; flow?: never };
 
 class InvalidDraft extends Error {}
 class PreviewError extends Error {}
@@ -67,7 +67,7 @@ async function review(draft: Draft, model: Model, canFormat: boolean, signal: Ab
   try {
     const edit = await prepareEdit(draft, model);
     const result = await inspect(edit, signal);
-    if (result.kind === "ok") return { edit };
+    if (result.kind === "ok") return { edit, flow: result.flow };
     if (result.kind === "overflow") return { notice: overflow(model, canFormat, result.conflict) };
     const font = canFormat ? await suggestFont(model, tester(draft, signal), signal) : undefined;
     const message = font ? "В выбранном шрифте не удаётся сохранить все символы." :
@@ -89,12 +89,12 @@ interface Job {
 
 function useReport(draft: Draft, model: Model, canFormat: boolean, isDirty: boolean) {
   const current = useRef<Job | null>(null);
-  const [status, show] = useState<{ model: Model; notice?: Notice }>();
+  const [status, show] = useState<{ model: Model; notice?: Notice; flow?: FlowPreview }>();
   const check = () => {
     if (current.current?.model === model) return current.current.report;
     const controller = new AbortController();
     const report = review(draft, model, canFormat, controller.signal).then(result => {
-      if (!controller.signal.aborted) show({ model, notice: result.notice });
+      if (!controller.signal.aborted) show({ model, notice: result.notice, flow: result.flow });
       return result;
     });
     current.current = { controller, report, model };
@@ -115,11 +115,12 @@ function useReport(draft: Draft, model: Model, canFormat: boolean, isDirty: bool
     show(undefined);
     void check();
   };
-  return { notice: status?.model === model ? status.notice : undefined, check, retry, current, show };
+  const latest = status?.model === model ? status : undefined;
+  return { notice: latest?.notice, flow: latest?.flow, check, retry, current, show };
 }
 
 export function useDraftPreview(draft: Draft, model: Model, canFormat: boolean, isDirty: boolean, set: (m: Model) => void) {
-  const { notice, check, retry, current, show } = useReport(draft, model, canFormat, isDirty);
+  const { notice, flow, check, retry, current, show } = useReport(draft, model, canFormat, isDirty);
   const [fitting, mark] = useState<Model>();
   const accept = (updated: Model) => {
     set(updated);
@@ -142,9 +143,8 @@ export function useDraftPreview(draft: Draft, model: Model, canFormat: boolean, 
       if (!signal.aborted) mark(undefined);
     }
   };
-  const submitEdit = async () => (await check()).edit;
   const banner = notice && <Warning {...{ notice, fix, draft }} isFitting={fitting === model} />;
-  return { banner, submitEdit, hasIssue: !!notice };
+  return { banner, flow, submitEdit: check, hasIssue: !!notice };
 }
 
 function Warning({ notice, fix, draft, isFitting }: {

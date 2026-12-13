@@ -147,3 +147,18 @@
   background: #ff916b25; z-index: 3;
 }
 .format-bar .join-lines { color: var(--accent); }
+.flow-shift { position: absolute; z-index: 1; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.flow-status {
+  position: fixed; bottom: 0; left: 0; right: 0; z-index: 4; display: flex; align-items: center;
+  justify-content: center; gap: 12px; height: 44px; background: var(--surface);
+  color: var(--ink); font-size: 13px; border-top: 1px solid var(--edge);
+}
+.flow-status > svg { color: var(--accent); width: 18px; }
+.flow-status button { padding: 6px 12px; min-height: 32px; font-size: inherit; }
+.application:has(.flow-status) footer { visibility: hidden; }
+.flow-preview {
+  position: absolute; bottom: 52px; right: 16px; max-width: 46vw;
+  max-height: calc(100dvh - 174px); overflow: auto; border: 1px solid var(--edge);
+  box-shadow: 0 6px 24px #11182733; background: white;
+}
+.flow-preview canvas { cursor: text; max-width: 100%; height: auto !important; }

@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import type { FlowPreview } from "../../../shared/contracts";
 import { adjacentLine, textAt, type CaretPoint } from "./caret";
 import { type Draft, type Model, MIN_WIDTH } from "./draft";
 
@@ -16,7 +17,7 @@ export function inputMetrics(input: HTMLTextAreaElement) {
   return { baseline, measure: (value: string) => context.measureText(value).width };
 }
 
-function clickedLine(event: MouseEvent, sheet: HTMLElement, draft: Draft, model: Model) {
+function clickedLine(event: MouseEvent, sheet: HTMLElement, draft: Draft, model: Model, flow?: FlowPreview) {
   const rect = sheet.getBoundingClientRect();
   const point = {
     pageIndex: Number(sheet.dataset.page) - 1,
@@ -24,8 +25,16 @@ function clickedLine(event: MouseEvent, sheet: HTMLElement, draft: Draft, model:
     y: (event.clientY - rect.top) / rect.height,
   };
   if (draft.origin || point.pageIndex !== draft.pageIndex) return point;
-  const target = textAt(draft.items, point);
-  return target && !model.block.items.includes(target) ? point : null;
+  if (flow?.returned.some(box => point.x >= box.x && point.x <= box.x + box.width &&
+      point.y >= box.y && point.y <= box.y + box.height)) return point;
+  const moves = new Map(flow?.moves.map(move => [move.index, move]));
+  const visible = draft.items.flatMap(item => {
+    const move = moves.get(item.index);
+    if (!move) return [item];
+    return move.pageIndex === draft.pageIndex ? [{ ...item, y: move.y }] : [];
+  });
+  const target = textAt(visible, point);
+  return target && !model.block.items.includes(target) ? { ...point, sourceIndex: target.index } : null;
 }
 
 // A textarea doesn't expose caret coordinates. Measure the same wrapped text only on ↑ and ↓.
@@ -63,10 +72,11 @@ function verticalTarget(input: HTMLTextAreaElement, draft: Draft, model: Model, 
   const item = adjacentLine(draft.items, model.block.items, direction, x);
   if (!item) return;
   const inside = Math.min(1 - EDGE_INSET, Math.max(EDGE_INSET, (x - item.x) / item.width));
-  return { pageIndex: draft.pageIndex, x: item.x + inside * item.width, y: item.y + item.height / 2 };
+  return { pageIndex: draft.pageIndex, sourceIndex: item.index, x: item.x + inside * item.width, y: item.y + item.height / 2 };
 }
 
 interface Flow {
+  flow?: FlowPreview;
   draft: Draft;
   model: Model;
   isBusy: boolean;
@@ -75,7 +85,7 @@ interface Flow {
   change: (patch: { width: number }) => void;
 }
 
-export function useTextFlow({ draft, model, isBusy, canFormat, leave, change }: Flow) {
+export function useTextFlow({ draft, model, flow, isBusy, canFormat, leave, change }: Flow) {
   useEffect(() => {
     function click(event: MouseEvent) {
       const target = event.target;
@@ -85,7 +95,7 @@ export function useTextFlow({ draft, model, isBusy, canFormat, leave, change }: 
       if (isBusy) return;
       const sheet = target.closest<HTMLElement>(".page-sheet");
       draft.sheet.querySelector("textarea")?.focus({ preventScroll: true });
-      leave(sheet ? clickedLine(event, sheet, draft, model) : null);
+      leave(sheet ? clickedLine(event, sheet, draft, model, flow) : null);
     }
     function key(event: KeyboardEvent) {
       if (isBusy || event.isComposing || event.shiftKey || event.ctrlKey || event.metaKey) return;
@@ -111,5 +121,5 @@ export function useTextFlow({ draft, model, isBusy, canFormat, leave, change }: 
       document.removeEventListener("mousedown", click, true);
       document.removeEventListener("keydown", key);
     };
-  }, [draft, model, isBusy, canFormat, leave, change]);
+  }, [draft, model, flow, isBusy, canFormat, leave, change]);
 }

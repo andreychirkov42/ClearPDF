@@ -52,6 +52,7 @@ export interface TextStyle {
 }
 
 export interface TextFormat {
+  readonly flow?: "auto" | "column";
   readonly indices: readonly number[];
   readonly family: "sans" | "serif" | "mono";
   readonly size: number;
@@ -74,8 +75,24 @@ export interface TextObject {
   readonly height: number;
 }
 
+export interface FlowMove {
+  readonly index: number;
+  readonly pageIndex: number;
+  readonly y: number;
+}
+
+export interface FlowPreview {
+  readonly continuation?: PageFrame;
+  readonly previous?: PageFrame;
+  readonly returned: readonly Box[];
+  readonly moved: number;
+  readonly addedPages: number;
+  readonly lastPage: number;
+  readonly moves: readonly FlowMove[];
+}
+
 export type TextPreview =
-  | { kind: "ok"; tight?: boolean }
+  | { kind: "ok"; tight?: boolean; flow?: FlowPreview }
   | { kind: "font" }
   | { kind: "overflow"; conflict?: Box };
 
@@ -98,6 +115,8 @@ export const MAX_FONT = 216;
 function validFormat(value: TextFormat, index: number, text: string) {
   if (!value || typeof value !== "object" || !Array.isArray(value.indices)) return false;
   const { indices, family, color, size, bold, italic, align, lineHeight, width, origin } = value;
+  if (value.flow !== undefined && (origin !== undefined ||
+      (value.flow !== "auto" && value.flow !== "column"))) return false;
   if (!["sans", "serif", "mono"].includes(family) || !["left", "center", "right"].includes(align) ||
       typeof color !== "string" || !/^#[\da-f]{6}$/i.test(color) ||
       !Number.isFinite(size) || size < MIN_FONT || size > MAX_FONT ||

@@ -1,7 +1,7 @@
 import type { Point, TextObject } from "../../../shared/contracts";
 import type { Block } from "./paragraph";
 
-export interface CaretPoint extends Point { pageIndex: number }
+export interface CaretPoint extends Point { pageIndex: number; sourceIndex?: number }
 const segmenter = new Intl.Segmenter("ru", { granularity: "grapheme" });
 const SAME_ROW = 0.45;
 

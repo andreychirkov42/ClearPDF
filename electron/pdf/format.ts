@@ -13,7 +13,7 @@ const BOLD_WEIGHT = 600;
 const ANGLE_TOLERANCE = 0.0001;
 const OPAQUE = 255;
 
-function project(api: PdfiumApi, page: unknown, x: number, y: number) {
+export function project(api: PdfiumApi, page: unknown, x: number, y: number) {
   const dx = [0], dy = [0];
   if (!api.project(page, 0, 0, GRID, GRID, 0, x, y, dx, dy)) {
     throw new Error("Не удалось определить положение текста.");
@@ -103,7 +103,7 @@ interface Block {
   readonly onTight?: () => void;
 }
 
-function placement({ api, page, format }: Block, first?: TextObject) {
+export function placement({ api, page, format }: Block, first?: TextObject) {
   const x = first?.x ?? format.origin!.x;
   const y = first?.style?.baseline ?? format.origin!.y + format.size / api.getPageHeight(page);
   const px = [0], py = [0];
@@ -128,7 +128,7 @@ function positionLine(block: Block, object: unknown, anchor: ReturnType<typeof p
   return bounds(api, page, object);
 }
 
-function createLine(block: Block, font: unknown, anchor: ReturnType<typeof placement>, row: number, line: string) {
+export function createLine(block: Block, font: unknown, anchor: ReturnType<typeof placement>, row: number, line: string) {
   const { api, document, format } = block;
   const object = api.newText(document, font, format.size);
   if (!object) throw new Error("Не удалось создать строку.");
