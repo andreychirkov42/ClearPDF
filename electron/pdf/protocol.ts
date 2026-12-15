@@ -14,9 +14,9 @@ export type WorkerCommand =
   | { type: "preview"; edit: TextEdit }
   | { type: "apply"; edit: EditRequest }
   | { type: "history"; documentId: string; direction: "undo" | "redo" }
-  | { type: "export"; documentId: string; path: string }
+  | { type: "export"; documentId: string; path: string; copyOnly?: boolean }
   | { readonly type: "text" | "images" | "notes"; readonly documentId: string; readonly pageIndex: number }
-  | { readonly type: "save"; readonly edit: TextEdit; readonly path: string }
+  | { readonly type: "save"; readonly edit: TextEdit; readonly path: string; readonly copyOnly?: boolean }
   | { readonly type: "render"; readonly documentId: string; readonly pageIndex: number; readonly width: number };
 
 export interface WorkerRequest {

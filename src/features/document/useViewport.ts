@@ -5,8 +5,8 @@ import type { Viewer } from "./useDocument";
 const BATCH = 32;
 const OVERLAP = 24;
 const INITIAL_HEIGHT = 760;
-type Geometry = { id: string; ratios: readonly number[] };
-type Position = { layout: Layout; index: number; top: number; jump: Viewer["jump"]; id: string; single: boolean };
+type Geometry = { id: string; singleIndex?: number; ratios: readonly number[] };
+type Position = { layout: Layout; index: number; top: number; left: number; jump: Viewer["jump"]; id: string; single: boolean };
 
 function useGeometry(v: Viewer, viewport: number) {
   const { id, pageCount } = v.document!;
@@ -17,21 +17,27 @@ function useGeometry(v: Viewer, viewport: number) {
   const end = isHuge ? first + 1 : Math.min(pageCount, block + BATCH + OVERLAP);
   const count = end - first;
   const key = isHuge ? id + ":" + first : id;
-  const ratios = useMemo(() => geometry?.id === key ? geometry.ratios :
+  const fresh = useMemo(() => geometry?.id === key ? geometry.ratios :
     Array<number>(isHuge ? 1 : pageCount).fill(0), [geometry, key, pageCount, isHuge]);
   const offset = isHuge ? 0 : first;
   useEffect(() => {
-    if (ratios.slice(offset, offset + count).every(Boolean)) return;
+    if (fresh.slice(offset, offset + count).every(Boolean)) return;
     let cancelled = false;
     window.clearPdf!.dimensions(id, first, count).then(result => {
       if (cancelled) return;
       if (!result.ok) return v.setError(result.error);
-      const next = ratios.map((value, i) => i >= offset && i < offset + count ?
+      const next = fresh.map((value, i) => i >= offset && i < offset + count ?
         result.value[i - offset] || -1 : value);
-      setGeometry({ id: key, ratios: next });
+      setGeometry({ id: key, ratios: next, singleIndex: isHuge ? first : undefined });
     }).catch(() => { if (!cancelled) v.setError("Не удалось получить размеры страниц."); });
     return () => { cancelled = true; };
-  }, [id, first, count, key, offset, ratios, v.setError]);
+  }, [id, first, count, key, offset, fresh, isHuge, v.setError]);
+  // Reuse the last known page dimensions until this revision supplies its own.
+  const ratios = useMemo(() => {
+    if (!geometry || geometry.id === key || geometry.singleIndex !== (isHuge ? first : undefined)) return fresh;
+    if (geometry.ratios.length === fresh.length) return geometry.ratios;
+    return fresh.map((value, i) => geometry.ratios[i] ?? value);
+  }, [geometry, key, fresh, isHuge, first]);
   const all = useMemo(() => buildLayout(ratios, v.cssWidth), [ratios, v.cssWidth]);
   const canScroll = useMemo(() => !isHuge && fitsViewport(all, viewport), [all, isHuge, viewport]);
   const single = !v.isContinuous || !canScroll;
@@ -94,7 +100,14 @@ export function useViewport(v: Viewer) {
   const [pages, setPages] = useState(() => mountedPages(layout, 0, INITIAL_HEIGHT));
   useLayoutEffect(() => {
     const node = root.current!;
+    // React Activity reconnects layout effects when the tab is attached again.
+    let restore = position.current;
     const measure = () => {
+      if (!node.clientWidth || !node.clientHeight) return;
+      if (restore) {
+        node.scrollTo(restore.left, restore.top);
+        restore = undefined;
+      }
       setHeight(node.clientHeight);
       v.setViewportWidth(node.clientWidth);
     };
@@ -105,8 +118,9 @@ export function useViewport(v: Viewer) {
   }, [v.setViewportWidth]);
   useLayoutEffect(() => {
     const node = root.current!;
+    if (!node.clientWidth || !node.clientHeight) return;
     const old = position.current;
-    const next = { layout, single, jump: v.jump, index: v.pageIndex, id, top: 0 };
+    const next = { layout, single, jump: v.jump, index: v.pageIndex, id, top: 0, left: 0 };
     if (old?.layout !== layout || old.jump !== v.jump || old.id !== id || old.single !== single ||
         (old.index !== v.pageIndex && single)) {
       const cursor = pivot.current;
@@ -118,16 +132,20 @@ export function useViewport(v: Viewer) {
         node.scrollLeft = (node.scrollWidth - node.clientWidth) / 2;
       }
     }
-    position.current = { ...next, top: node.scrollTop };
+    position.current = { ...next, top: node.scrollTop, left: node.scrollLeft };
     if (!single) setPages(mountedPages(layout, node.scrollTop, node.clientHeight));
   }, [layout, height, id, single, v.jump, v.pageIndex, pivot]);
 
   const onScroll = (event: UIEvent<HTMLElement>) => {
-    const { scrollTop: top, clientHeight } = event.currentTarget;
+    const { scrollTop: top, scrollLeft: left, clientHeight } = event.currentTarget;
     const old = position.current;
-    if (!old || Math.abs(old.top - top) < 1) return;
-    const index = v.draft?.pageIndex ?? (single ? v.pageIndex : currentPage(layout, top, clientHeight));
-    position.current = { ...old, top, index };
+    if (!old || !clientHeight) return;
+    if (Math.abs(old.top - top) < 1) {
+      position.current = { ...old, left };
+      return;
+    }
+    const index = single ? v.pageIndex : currentPage(layout, top, clientHeight);
+    position.current = { ...old, top, left, index };
     if (single) return;
     const range = mountedPages(layout, top, clientHeight);
     setPages(last => last[0] === range[0] && last.length === range.length ? last : range);

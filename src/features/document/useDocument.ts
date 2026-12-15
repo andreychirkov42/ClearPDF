@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CaretPoint } from "./caret";
 import type { Draft } from "./draft";
-import type { Change, ClearPdfApi, Result, SessionInfo } from "../../../shared/contracts";
+import type { Change, ClearPdfApi, Result, SaveMode, SessionInfo } from "../../../shared/contracts";
 import { PAGE_WIDTH } from "./layout";
 
 const STEP = 0.25;
@@ -12,44 +12,52 @@ export type Tool = "view" | "insert" | "text" | "image" | "note" | "highlight" |
 type Operation = (api: ClearPdfApi) => Promise<Result<SessionInfo | null>>;
 export type Viewer = ReturnType<typeof useDocument>;
 
-export function useDocument() {
-  const [document, setDocument] = useState<SessionInfo | null>(null);
-  const [pageIndex, setPageIndex] = useState(0);
+function useZoom() {
   const [zoomMode, setZoom] = useState<"auto" | "width" | number>("auto");
+  const priorZoom = useRef<"auto" | number>("auto");
   const [viewportWidth, setViewportWidth] = useState(PAGE_WIDTH + PAGE_MARGIN);
   const fitted = Math.max(MIN, Math.min(MAX, (viewportWidth - PAGE_MARGIN) / PAGE_WIDTH));
   const zoom = typeof zoomMode === "number" ? zoomMode : zoomMode === "width" ? fitted : Math.min(1, fitted);
+  const scale = (value: number) => setZoom(Math.max(MIN, Math.min(MAX, value)));
+  const fit = () => {
+    if (zoomMode === "width") return setZoom(priorZoom.current);
+    priorZoom.current = zoomMode;
+    setZoom("width");
+  };
+  return {
+    zoom, fit, setViewportWidth, isFitted: zoomMode === "width", cssWidth: Math.round(PAGE_WIDTH * zoom),
+    reset: () => scale(1), zoomIn: () => scale(zoom + STEP), zoomOut: () => scale(zoom - STEP),
+    canZoomIn: zoom < MAX, canZoomOut: zoom > MIN,
+  };
+}
+
+export function useDocument(document: SessionInfo, open: () => void, setDocument: (doc: SessionInfo) => void) {
+  const [pageIndex, setPageIndex] = useState(0);
+  const zoom = useZoom();
   const [draft, setDraft] = useState<Draft | null>(null);
   const [pendingCaret, queueCaret] = useState<CaretPoint | null>(null);
   const [tool, setTool] = useState<Tool>("view");
   const [isWorking, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => window.clearPdf?.onInterruption(id => {
-    setDocument(doc => doc?.id === id && (doc.canUndo || doc.canRedo) ?
-      { ...doc, canUndo: false, canRedo: false } : doc);
-  }), []);
   const [isContinuous, setContinuous] = useState(true);
   const [jump, setJump] = useState({ index: 0 });
   const lock = useRef(false);
-  const id = document?.id ?? "";
-  const count = document?.pageCount ?? 1;
+  const id = document.id;
+  const count = document.pageCount;
   const go = (value: number) => {
     const index = Math.max(0, Math.min(count - 1, value));
     setJump({ index });
     setPageIndex(index);
   };
-  const scale = (value: number) => setZoom(Math.max(MIN, Math.min(MAX, value)));
   const run = createRunner({ lock, setWorking, setError, setDocument, setPageIndex, setTool });
-  const open = async () => { if (await run(api => api.openDocument(), 0)) { setZoom("auto"); go(0); } };
-  const save = () => run(api => api.saveCopy(id), pageIndex);
+  const save = (mode?: SaveMode) => run(api => api.saveCopy(id, mode), pageIndex);
   const apply = (change: Change, index = pageIndex) => {
     const target = change.kind === "pages" && change.action === "move" ? change.target : undefined;
     return run(api => api.apply({ documentId: id, pageIndex: index, change }), target ?? index);
   };
   const history = (direction: "undo" | "redo") => run(api => api.history(id, direction), pageIndex);
-  const fit = () => setZoom("width");
   const begin = (value: Draft) => {
-    if (isWorking || draft || value.id !== document?.id || document.isReadOnly) return;
+    if (isWorking || draft || value.id !== document.id || document.isReadOnly) return;
     setError(null);
     setDraft(value);
     setPageIndex(value.pageIndex);
@@ -59,12 +67,10 @@ export function useDocument() {
     if (tool !== "text" || draft) queueCaret(null);
   }, [tool, draft]);
   const viewer = {
-    begin, draft, setDraft, pendingCaret, queueCaret, setViewportWidth, isFitted: zoomMode === "width",
-    jump, setPageIndex, isContinuous, setContinuous, cssWidth: Math.round(PAGE_WIDTH * zoom),
-    document, pageIndex, zoom, error, open, apply, save, history, run, tool, setTool, setError, go,
-    previous: () => go(pageIndex - 1), next: () => go(pageIndex + 1), fit, reset: () => scale(1),
-    zoomIn: () => scale(zoom + STEP), zoomOut: () => scale(zoom - STEP),
-    canZoomIn: zoom < MAX, canZoomOut: zoom > MIN, isBusy: isWorking,
+    ...zoom, begin, draft, setDraft, pendingCaret, queueCaret, isBusy: isWorking,
+    jump, setPageIndex, isContinuous, setContinuous, document, pageIndex, error,
+    open, apply, save, history, run, tool, setTool, setError, go,
+    previous: () => go(pageIndex - 1), next: () => go(pageIndex + 1),
   };
   useShortcuts(viewer);
   return viewer;
@@ -112,8 +118,6 @@ function useShortcuts(v: Viewer) {
       if (event.code === "Escape") v.setTool("view");
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
       const doc = v.document;
-      if (event.ctrlKey && event.code === "KeyO") return void v.open();
-      if (!doc) return;
       const actions: Record<string, () => unknown> = {
         KeyS: () => !doc.isReadOnly && v.save(), KeyF: () => v.setTool("search"),
         KeyZ: () => doc.canUndo && v.history("undo"), KeyY: () => doc.canRedo && v.history("redo"),

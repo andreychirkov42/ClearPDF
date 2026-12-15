@@ -20,7 +20,12 @@ export type Result<T> =
   | { readonly ok: true; readonly value: T }
   | { readonly ok: false; readonly error: string };
 
+export type SaveMode = "as" | "copy";
+
 export interface ClearPdfApi {
+  openDocuments(): Promise<Result<SessionInfo[]>>;
+  closeDocument(id: string): Promise<Result<boolean>>;
+  onCopySaved(callback: (name: string) => void): () => void;
   draftChanged(id: string, dirty: boolean): void;
   themeChanged(theme: "dark" | "light"): void;
   onInterruption(callback: (id: string) => void): () => void;
@@ -28,15 +33,14 @@ export interface ClearPdfApi {
   selection(id: string, pageIndex: number, from: Point, to: Point): Promise<Result<TextSelection | null>>;
   apply(edit: EditRequest): Promise<Result<SessionInfo | null>>;
   history(id: string, direction: "undo" | "redo"): Promise<Result<SessionInfo>>;
-  saveCopy(id: string): Promise<Result<SessionInfo | null>>;
+  saveCopy(id: string, mode?: SaveMode): Promise<Result<SessionInfo | null>>;
   notes(id: string, index: number): Promise<Result<readonly NoteObject[]>>;
   find(id: string, pageIndex: number, query: string, start: number): Promise<Result<SearchHit | null>>;
   images(id: string, index: number): Promise<Result<readonly ImageObject[]>>;
   textObjects(documentId: string, pageIndex: number): Promise<Result<readonly TextObject[]>>;
   cancelPreview(documentId: string): void;
   previewText(edit: TextEdit): Promise<Result<TextPreview>>;
-  saveEdit(edit: TextEdit): Promise<Result<SessionInfo | null>>;
-  openDocument(): Promise<Result<SessionInfo | null>>;
+  saveEdit(edit: TextEdit, mode?: SaveMode): Promise<Result<SessionInfo | null>>;
   renderPage(documentId: string, pageIndex: number, width: number): Promise<Result<PageFrame>>;
 }
 
@@ -167,11 +171,25 @@ export interface Box {
 
 export type ImageObject = Box & { readonly index: number };
 
+export interface MarkerStyle {
+  readonly color: string;
+  readonly opacity: number;
+}
+
+export const DEFAULT_MARKER: MarkerStyle = { color: "#ffdc28", opacity: 50 };
+export const MIN_MARKER_OPACITY = 5;
+export const MAX_MARKER_OPACITY = 100;
+
+export function isMarkerStyle({ color, opacity }: Partial<MarkerStyle>) {
+  return (color === undefined || (typeof color === "string" && /^#[\da-f]{6}$/i.test(color))) &&
+    (opacity === undefined || (Number.isInteger(opacity) && opacity >= MIN_MARKER_OPACITY && opacity <= MAX_MARKER_OPACITY));
+}
+
 export type ObjectEdit =
   | (ImageObject & {kind: "image"; action: "replace" | "delete" | "move";
       pixels?: Uint8Array; pixelWidth?: number; pixelHeight?: number})
   | {kind: "note"; x: number; y: number; text: string}
-  | (Box & {kind: "highlight"});
+  | (Box & Partial<MarkerStyle> & {kind: "highlight"});
 
 export interface PageEdit {
   kind: "pages";
@@ -226,7 +244,8 @@ export function isEditRequest(value: unknown): value is EditRequest {
       return onlyFields(change, ["kind", "x", "y", "text"]) &&
         isPosition(change.x) && isPosition(change.y) && typeof change.text === "string" &&
         !!change.text.trim() && change.text.length <= MAX_TEXT_LENGTH && !change.text.includes("\0");
-    case "highlight": return onlyFields(change, ["kind", ...boxFields]) && isBox(change);
+    case "highlight":
+      return onlyFields(change, ["kind", "color", "opacity", ...boxFields]) && isBox(change) && isMarkerStyle(change);
     default: return false;
   }
 }

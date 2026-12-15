@@ -1,6 +1,7 @@
 import { useState } from "react";
-import { ArrowDownToLine, ArrowLeftRight, ChevronLeft, ChevronRight, FilePlus2, Highlighter, Image,
+import { ArrowDownToLine, ArrowLeftRight, ChevronLeft, ChevronRight, FilePlus2, Image,
   Files, Minus, MousePointer2, PanelLeft, Plus, RotateCw, Search, StickyNote, Trash2, Type, TextCursorInput } from "lucide-react";
+import { MarkerButton } from "./Annotations";
 import type { PageEdit } from "../../../shared/contracts";
 import type { Viewer, Tool } from "./useDocument";
 
@@ -16,6 +17,7 @@ export function DocumentToolbar({ viewer: v, isPanel, toggle }: {
     <button aria-label="Просмотр" title="Просмотр · Esc" aria-pressed={v.tool === "view"} onClick={() => select("view")}>
       <MousePointer2 /></button>
     {!doc.isReadOnly && tools.map(([tool, title, Icon]) => {
+      if (tool === "highlight") return <MarkerButton key={tool} viewer={v} />;
       const name = tool === "text" && v.tool === tool ? "Завершить правку" : title;
       return <button key={tool} data-tool={tool} aria-label={name} title={name} disabled={v.isBusy} aria-pressed={v.tool === tool}
         onClick={() => select(tool)}><Icon /><span>{tool === "text" && v.tool === tool ? "Завершить" : title}</span></button>;
@@ -38,7 +40,7 @@ export function DocumentToolbar({ viewer: v, isPanel, toggle }: {
 
 const tools = [
   ["text", "Изменить текст", Type], ["insert", "Добавить текст", TextCursorInput], ["image", "Изображения", Image],
-  ["highlight", "Маркер", Highlighter], ["note", "Заметка", StickyNote],
+  ["highlight"], ["note", "Заметка", StickyNote],
 ] as const;
 
 export function Navigation({ viewer: v }: { viewer: Viewer }) {

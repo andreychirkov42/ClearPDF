@@ -1,5 +1,6 @@
 import type { LibraryHandle } from "koffi";
 import type { Box, ImageObject, NoteObject, ObjectEdit } from "../../shared/contracts.js";
+import { DEFAULT_MARKER, isMarkerStyle, MAX_MARKER_OPACITY } from "../../shared/contracts.js";
 import type { PdfiumApi } from "./bindings.js";
 
 const IMAGE = 3;
@@ -8,6 +9,7 @@ const MAX_PAGE_OBJECTS = 100_000;
 const MAX_IMAGES = 3000;
 const MAX_PIXELS = 16_777_216;
 const BYTES_PER_PIXEL = 4;
+const MAX_CHANNEL = 255;
 const BGRA = 4;
 const NOTE = 1;
 const HIGHLIGHT = 9;
@@ -175,7 +177,16 @@ function noteBounds(api: PdfiumApi, page: unknown, edit: Extract<ObjectEdit, { k
   return { x: Math.min(edit.x, 1 - width), y: Math.min(edit.y, 1 - height), width, height };
 }
 
+function annotationColor(edit: AnnotationEdit) {
+  const style = edit.kind === "note" ? { color: DEFAULT_MARKER.color, opacity: MAX_MARKER_OPACITY } : edit;
+  if (!isMarkerStyle(style)) throw new Error("Проверьте цвет и непрозрачность маркера.");
+  const { color = DEFAULT_MARKER.color, opacity = DEFAULT_MARKER.opacity } = style;
+  const [red, green, blue] = Buffer.from(color.slice(1), "hex");
+  return [red, green, blue, Math.round(MAX_CHANNEL * opacity / MAX_MARKER_OPACITY)] as const;
+}
+
 function annotate(api: PdfiumApi, page: unknown, edit: AnnotationEdit) {
+  const color = annotationColor(edit);
   const box = edit.kind === "note" ? noteBounds(api, page, edit) : edit;
   const { left, top, right, bottom } = pageBounds(api, page, box);
   const annotation = api.createAnnotation(page, edit.kind === "note" ? NOTE : HIGHLIGHT);
@@ -183,7 +194,7 @@ function annotate(api: PdfiumApi, page: unknown, edit: AnnotationEdit) {
   try {
     const rect = new Float32Array([left, top, right, bottom]);
     if (!api.setRect(annotation, rect) || !api.setFlags(annotation, PRINT) ||
-      !api.setColor(annotation, 0, 255, 220, 40, edit.kind === "note" ? 255 : 128)) {
+      !api.setColor(annotation, 0, ...color)) {
       throw new Error("Не удалось настроить аннотацию.");
     }
     if (edit.kind === "note") {

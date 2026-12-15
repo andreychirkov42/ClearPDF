@@ -15,14 +15,14 @@ function execute(command: WorkerCommand) {
     case "preview": return document.preview(command.edit);
     case "apply": return document.apply(command.edit);
     case "history": return document.history(command.documentId, command.direction);
-    case "export": return document.saveCopy(command.documentId, command.path);
+    case "export": return document.saveCopy(command.documentId, command.path, command.copyOnly);
     case "dimensions": return document.dimensions(command.documentId, command.start, command.count);
     case "selection": return document.selection(command.documentId, command.pageIndex, command.from, command.to);
     case "find": return document.find(command.documentId, command.pageIndex, command.query, command.start);
     case "notes": return document.notes(command.documentId, command.pageIndex);
     case "images": return document.images(command.documentId, command.pageIndex);
     case "open": return document.open(command.path);
-    case "save": return document.saveEdit(command.edit, command.path);
+    case "save": return document.saveEdit(command.edit, command.path, command.copyOnly);
     case "text": return document.textObjects(command.documentId, command.pageIndex);
     case "render": return document.render(command.documentId, command.pageIndex, command.width);
     default: throw new Error("Неизвестная операция с документом.");

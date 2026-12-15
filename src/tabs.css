@@ -1,0 +1,35 @@
+.tab-host { display: contents; }
+.header-controls, .tabs, .tab, .save-options { display: flex; align-items: center; }
+.header-controls { gap: 3px; flex: none; }
+.tabs { gap: 3px; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-app-region: no-drag; }
+.tab {
+  min-width: 108px; max-width: 220px; width: 184px; gap: 2px; padding: 2px 4px 2px 2px;
+  color: var(--muted); background: transparent; border-radius: 8px; border: 1px solid transparent;
+}
+.tab:hover { background: var(--hover); }
+.tab[data-active=true] { background: var(--surface); border-color: var(--edge); color: var(--ink); }
+.tab[data-active=true] > button[role=tab] svg { color: var(--accent); }
+.tab button[role=tab] { justify-content: flex-start; min-width: 0; flex: 1; padding-inline: 5px 0; gap: 4px; height: 29px; min-height: 29px; }
+.tab button[role=tab]:hover { background: transparent; }
+.tab button[role=tab] svg { width: 15px; }
+.tab-label { padding-inline: 3px; overflow: hidden; text-overflow: ellipsis; }
+.tab button.tab-close { width: 23px; height: 23px; min-width: 23px; min-height: 23px; padding: 0; }
+.tab-close svg { width: 14px; height: 14px; }
+.tab .tab-close:hover { background: var(--edge); }
+header .tab-add svg { width: 19px; height: 19px; }
+.save-options { position: relative; -webkit-app-region: no-drag; }
+header .save-options > button:first-child { border-radius: 7px 0 0 7px; padding-inline: 9px; }
+header .save-options > button:nth-child(2) { border-left: 1px solid #ffffff40; border-radius: 0 7px 7px 0; padding: 0 3px; min-width: 22px; }
+.save-options [aria-haspopup] svg { width: 14px; }
+.save-options [role=menu], .save-notice {
+  position: absolute; z-index: 20; padding: 5px; background: var(--surface); border: 1px solid var(--edge);
+  box-shadow: 0 6px 24px #0003; border-radius: 10px;
+}
+.save-options [role=menu] { top: calc(100% + 6px); right: 0; min-width: 200px; }
+.save-options [role=menuitem] { width: 100%; justify-content: flex-start; gap: 10px; height: 36px; }
+.save-options [role=menuitem] svg { color: var(--muted); }
+.save-notice { inset: auto 16px 54px auto; padding: 10px 14px; font-size: 13px; overflow-wrap: anywhere; max-width: 60vw; }
+@media (max-width: 950px) {
+  header .brand { display: none; }
+  header .spacer { min-width: 24px; }
+}

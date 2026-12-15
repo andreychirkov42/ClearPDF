@@ -210,11 +210,16 @@ export class PdfDocument {
     const restored = needsOriginal ? this.freezeSource(next) : next;
     this.past = isUndo ? rest : [doc, ...this.past];
     this.future = isUndo ? [doc, ...this.future] : rest;
-    this.current = restored;
-    return this.describe(restored);
+    this.current = { ...restored, info: { ...restored.info, name: doc.info.name } };
+    return this.describe(this.current);
   }
 
-  saveCopy(id: string, path: string) {
+  saveCopy(id: string, path: string, copyOnly = false) {
+    if (copyOnly) {
+      const source = this.editableDocument(id, 0);
+      publishCopy(path, source.source.readAll());
+      return this.describe(source);
+    }
     const doc = this.freezeSource(this.editableDocument(id, 0));
     this.current = doc;
     publishCopy(path, doc.bytes);
@@ -255,11 +260,11 @@ export class PdfDocument {
     return result;
   }
 
-  saveEdit(edit: TextEdit, path: string) {
+  saveEdit(edit: TextEdit, path: string, copyOnly = false) {
     if (!isTextEdit(edit)) throw new Error("Проверьте текст и параметры оформления.");
     const original = this.editableDocument(edit.documentId, edit.pageIndex);
     const result = this.modify(original.source, { ...edit, change: { ...edit, kind: "text" } });
-    return this.commit(original, result.bytes, edit.pageIndex, result.expected, path);
+    return this.commit(original, result.bytes, edit.pageIndex, result.expected, path, copyOnly);
   }
 
   async apply(edit: EditRequest) {
@@ -306,7 +311,7 @@ export class PdfDocument {
     });
   }
 
-  private commit(original: OpenDocument, bytes: Buffer, pageIndex: number, expected?: readonly string[] | CheckedPages, path?: string) {
+  private commit(original: OpenDocument, bytes: Buffer, pageIndex: number, expected?: readonly string[] | CheckedPages, path?: string, copyOnly = false) {
     const source = memorySource(bytes);
     const handle = source.load(this.api);
     if (!handle) throw new Error("Не удалось прочитать изменённый документ.");
@@ -325,6 +330,10 @@ export class PdfDocument {
       original.source.check();
       if (path) {
         publishCopy(path, bytes);
+        if (copyOnly) {
+          this.api.closeDocument(handle);
+          return this.describe(original);
+        }
         this.savedId = info.id;
       }
       this.pushHistory(original);

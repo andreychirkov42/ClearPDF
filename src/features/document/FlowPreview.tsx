@@ -1,4 +1,6 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { draftMoves } from "../../../shared/column";
+import type { Model } from "./draft";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ArrowDownToLine, ChevronDown, ChevronUp } from "lucide-react";
 import type { CaretPoint } from "./caret";
@@ -7,6 +9,26 @@ import type { Draft } from "./draft";
 import { PageCanvas } from "./PageCanvas";
 
 const BLEED = 1;
+
+export function useTypingFlow(draft: Draft, model: Model, lines: number, checked?: FlowPreview) {
+  const { format, scope, block } = model;
+  const local = useMemo((): FlowPreview | undefined => {
+    if (!lines || draft.origin || scope === "fragment" || !format.size ||
+        !block.items.length || block.items.some(item => !item.style?.horizontal)) return;
+    if (lines === 1 && !block.text.includes("\n")) return;
+    const sheet = { index: draft.pageIndex, width: draft.pageWidth, height: draft.pageHeight, items: draft.items };
+    const moves = draftMoves(sheet, { ...format, flow: scope === "flow" ? "column" : "auto" }, lines);
+    if (!moves.length) return;
+    return { moves, moved: moves.length, returned: [], addedPages: 0, lastPage: sheet.index };
+  }, [draft, block, format, scope, lines]);
+  if (!checked || !local) return checked ?? local;
+  // Browser wrapping can take an extra row at fractional zoom. Keep that row clear while editing.
+  const first = local.moves[0];
+  const move = checked.moves.find(item => item.index === first.index);
+  if (!move || move.pageIndex > draft.pageIndex ||
+      (first.pageIndex === draft.pageIndex && move.y >= first.y)) return checked;
+  return { ...checked, moves: local.moves };
+}
 
 function paintReturned(context: CanvasRenderingContext2D, flow: FlowPreview) {
   const page = flow.previous;

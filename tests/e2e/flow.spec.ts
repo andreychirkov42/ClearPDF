@@ -52,10 +52,13 @@ async function lineTop(number: number, name: string) {
 }
 
 async function openForEditing(path: string) {
+  const tabs = page.getByRole("tab");
+  const before = await tabs.count();
   await app.evaluate(({ dialog }, selected) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });
   }, path);
   await button("Открыть PDF").click();
+  await expect(tabs).toHaveCount(before + 1);
   await expect(page.locator(".page-sheet[data-page='1'] canvas")).toBeVisible();
   await button("Изменить текст").click();
 }
@@ -240,4 +243,38 @@ test("continuous typing wraps over multiple pages without Enter and preserves ev
   await button("Изменить текст").click();
   await expect(line(1, "Last")).toBeVisible();
   await expect(button("Следующая страница")).toBeDisabled();
+});
+
+test("moves neighbours in the input frame on Enter, soft wrap, continued typing and deletion", async () => {
+  await prepare([["First", topLine], ["Next", topLine - lineStep]]);
+  await line(1, "First").click();
+  const field = page.getByLabel("Текст фрагмента");
+  const frames = await field.evaluate((input: HTMLTextAreaElement, geometry) => {
+    const sheet = input.closest(".page-sheet")!;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+    const measure = (value: string) => {
+      // Inspect the frame synchronously, before the next PDFium request can run.
+      setValue.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      const rows = Math.round(input.scrollHeight / parseFloat(getComputedStyle(input).lineHeight));
+      const canvas = sheet.querySelector<HTMLCanvasElement>(".flow-shift");
+      if (!canvas) return { rows, covered: false, moved: false };
+      const scale = canvas.height / geometry.pageHeight;
+      const x = Math.round(30 * canvas.width / geometry.pageWidth);
+      const old = (geometry.pageHeight - geometry.topLine + geometry.lineStep - 6) * scale;
+      const ctx = canvas.getContext("2d")!;
+      const pixel = ctx.getImageData(x, Math.round(old), 1, 1).data;
+      const y = old + (rows - 1) * geometry.lineStep * scale;
+      const dest = ctx.getImageData(x, Math.floor(y - 4 * scale), Math.ceil(20 * scale), Math.ceil(8 * scale)).data;
+      return { rows, covered: pixel[3] === 255 && pixel[0] > 240,
+        moved: dest.some((byte, i) => i % 4 === 3 && byte === 255 && dest[i - 3] < 128) };
+    };
+    return ["First\n", "First\nMore", "First\nMore\nLast", "First\nMore", "Alpha beta gamma delta", "First"].map(measure);
+  }, { pageWidth, pageHeight, topLine, lineStep });
+  expect(frames.slice(0, 4).map(frame => frame.rows)).toEqual([2, 2, 3, 2]);
+  expect(frames[4].rows).toBeGreaterThan(1);
+  for (const frame of frames.slice(0, -1)) expect(frame).toMatchObject({ covered: true, moved: true });
+  expect(frames.at(-1)).toEqual({ rows: 1, covered: false, moved: false });
+  await field.press("Escape");
+  await expect(line(1, "Next")).toBeVisible();
 });

@@ -58,3 +58,11 @@ it("joins selected lines without removing hyphens, punctuation or paragraph brea
   expect(joinRows("Итого\n\nНовая\nстрока")).toBe("Итого\n\nНовая строка");
   expect(joinRows("15 000\nруб.")).toBe("15 000 руб.");
 });
+
+it("wraps extracted PDF word separators without breaking a whole word in the textarea", () => {
+  const seed = { index: 0, x: 0.1, y: 0.2, width: 0.7, height: 0.02,
+    text: "Слово\u00a0в\u00a0длинной\u00a0строке" };
+  expect(blockFor([seed], seed, "line", 1).text).toBe("Слово в длинной строке");
+  const mixed = { ...seed, text: "Текст на 20\u00a0страницах" };
+  expect(blockFor([mixed], mixed, "line", 1).text).toBe(mixed.text);
+});

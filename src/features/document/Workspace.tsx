@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Viewer } from "./useDocument";
 import { InsertLayer, startAt, TextEditor } from "./TextEditor";
 import { DrawLayer, Notes } from "./Annotations";
@@ -9,13 +9,25 @@ import { MAX_RATIO, renderWidth } from "./layout";
 import { usePageFrame } from "./usePageFrame";
 import { useViewport } from "./useViewport";
 
+const PROGRESS_DELAY_MS = 350;
+
+function Progress() {
+  const [isSlow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), PROGRESS_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  return isSlow ? <div className="progress" role="status">Обработка…</div> : null;
+}
+
 export function Workspace({ viewer: v }: { viewer: Viewer }) {
   const view = useViewport(v);
   const [active, setActive] = useState<HTMLDivElement | null>(null);
   const id = v.document!.id;
-  const pages = v.draft && !view.pages.includes(v.draft.pageIndex) ? [...view.pages, v.draft.pageIndex] : view.pages;
+  const pages = v.draft && !view.pages.includes(v.draft.pageIndex)
+    ? [...view.pages, v.draft.pageIndex].sort((a, b) => a - b) : view.pages;
   return <main className="workspace" ref={view.root} onScroll={view.onScroll} aria-busy={v.isBusy}>
-    {v.isBusy && <div className="progress" role="status">Обработка…</div>}
+    {v.isBusy && <Progress />}
     {!view.canScroll && v.isContinuous && <div className="hint">Для этого размера доступен постраничный просмотр</div>}
     {v.tool === "search" && <Search key={id} viewer={v} active={active} />}
     <div className="page-wrap" style={{ height: view.layout.height, width: v.cssWidth + 48 }}>
@@ -26,7 +38,7 @@ export function Workspace({ viewer: v }: { viewer: Viewer }) {
         const top = view.layout.tops[slot];
         const height = view.layout.heights[slot];
         const ratio = view.ratios[view.isHuge ? 0 : index];
-        return <div key={id + ":" + index} data-page={index + 1} aria-current={isCurrent ? "page" : undefined}
+        return <div key={index} data-page={index + 1} aria-current={isCurrent ? "page" : undefined}
           ref={isCurrent ? setActive : undefined} className="page-sheet"
           style={{ width: v.cssWidth, height, top }}>
           {ratio > 0 && ratio <= MAX_RATIO ? <Sheet viewer={v} index={index} ratio={ratio} /> :
@@ -44,11 +56,11 @@ function Sheet({ viewer: v, index, ratio }: { viewer: Viewer; index: number; rat
   const local: Viewer = { ...v, pageIndex: index, apply: change => v.apply(change, index) };
   if (error) return <div className="sheet-status warning" role={isCurrent ? "alert" : undefined}>{error}</div>;
   return <>
-    {isCurrent && isRendering && <div className="progress" role="status">Загрузка страницы…</div>}
+    {isCurrent && !frame && isRendering && <div className="progress" role="status">Загрузка страницы…</div>}
     {!frame && <div className="sheet-status">Страница {index + 1}</div>}
     {frame && <>
       <PageCanvas frame={frame} cssWidth={v.cssWidth} />
-      {!v.draft && <div className="layer" key={v.tool}
+      {!v.draft && frame.documentId === v.document!.id && <div className="layer" key={v.tool}
         onDoubleClick={e => { if ((e.target as Element).matches(".selection-layer")) void startAt(e, local, frame); }}>
         {v.tool === "insert" && <InsertLayer viewer={local} frame={frame} />}
         {v.tool === "view" && <><SelectText viewer={local} /><Notes viewer={local} /></>}

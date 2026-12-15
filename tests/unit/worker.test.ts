@@ -61,7 +61,7 @@ describe("PDFium worker dispatch", () => {
     expect(mocks.textObjects).toHaveBeenCalledWith("document", 1);
     const edit = { documentId: "document", pageIndex: 1, index: 3, text: "New" };
     port.emit("message", { data: { id: 5, command: { type: "save", edit, path: "copy.pdf" } } });
-    expect(mocks.saveEdit).toHaveBeenCalledWith(edit, "copy.pdf");
+    expect(mocks.saveEdit).toHaveBeenCalledWith(edit, "copy.pdf", undefined);
     mocks.preview.mockReturnValueOnce({ kind: "overflow" });
     port.emit("message", { data: { id: 6, command: { type: "preview", edit } } });
     expect(mocks.preview).toHaveBeenCalledWith(edit);

@@ -3,12 +3,12 @@ import type { PageFrame } from "../../../shared/contracts";
 
 const NEIGHBOR_DELAY = 85;
 const ZOOM_DELAY = 110;
-type RenderState = { frame?: PageFrame; error?: string; width: number };
+type RenderState = { id: string; frame?: PageFrame; error?: string; width: number };
 
 export function usePageFrame(id: string, pageIndex: number, width: number, primary: boolean) {
   const [result, setResult] = useState<RenderState | null>(null);
-  const isReady = result?.width === width;
-  const hasFrame = !!result?.frame;
+  const isReady = result?.id === id && result.width === width;
+  const isZooming = result?.frame?.documentId === id;
   useEffect(() => {
     if (isReady) return;
     let cancelled = false;
@@ -16,14 +16,14 @@ export function usePageFrame(id: string, pageIndex: number, width: number, prima
       try {
         const response = await window.clearPdf!.renderPage(id, pageIndex, width);
         if (cancelled) return;
-        setResult(response.ok ? { width, frame: response.value } : { width, error: response.error });
+        setResult(response.ok ? { id, width, frame: response.value } : { id, width, error: response.error });
       } catch {
-        if (!cancelled) setResult({ width, error: "Не удалось получить страницу. Откройте документ повторно." });
+        if (!cancelled) setResult({ id, width, error: "Не удалось получить страницу. Откройте документ повторно." });
       }
     }
-    const delay = hasFrame ? ZOOM_DELAY : primary ? 0 : NEIGHBOR_DELAY;
+    const delay = isZooming ? ZOOM_DELAY : primary ? 0 : NEIGHBOR_DELAY;
     const timer = window.setTimeout(render, delay);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [id, pageIndex, width, primary, isReady, hasFrame]);
-  return { frame: result?.frame, error: result?.error, isRendering: !isReady };
+  }, [id, pageIndex, width, primary, isReady, isZooming]);
+  return { frame: result?.frame, error: isReady ? result.error : undefined, isRendering: !isReady };
 }

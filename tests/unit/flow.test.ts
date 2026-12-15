@@ -215,3 +215,35 @@ it("finds the right column when a left column shares its baseline", async () => 
   expect(items.find(i => i.text === "Left")?.style?.baseline).toBeCloseTo(0.315, 4);
   expect(items.find(i => i.text === "Next")?.style?.baseline).toBeCloseTo(0.39, 4);
 });
+
+it("publishes separate copies without changing the open revision or its history", async () => {
+  const { id, path, bytes } = await sample([[["First", 140], ["Other", 100]]]);
+  const original = join(folder, "Original copy.pdf");
+  const applied = join(folder, "Applied copy.pdf");
+  const draft = join(folder, "Draft copy.pdf");
+  expect(pdf.saveCopy(id, original, true)).toMatchObject({ id, isDirty: false, canUndo: false });
+  expect(readFileSync(original)).toEqual(bytes);
+  const updated = await apply(edit(id, "Updated"));
+  expect(pdf.saveCopy(updated.id, applied, true)).toEqual(updated);
+  expect(pdf.saveEdit(edit(updated.id, "Draft"), draft, true)).toEqual(updated);
+  expect(names(updated.id)).toEqual(["Updated", "Other"]);
+  expect(pdf.history(updated.id, "undo").id).toBe(id);
+  expect(names(pdf.open(applied).id)).toEqual(["Updated", "Other"]);
+  expect(names(pdf.open(draft).id)).toEqual(["Draft", "Other"]);
+  expect(readFileSync(path)).toEqual(bytes);
+});
+
+it("keeps the Save As name across undo and redo", async () => {
+  const { id } = await sample([[["First", 140]]]);
+  const saved = pdf.saveEdit(edit(id, "Updated"), join(folder, "Renamed.pdf"));
+  const before = pdf.history(saved.id, "undo");
+  expect(before.name).toBe("Renamed.pdf");
+  expect(pdf.history(before.id, "redo").name).toBe("Renamed.pdf");
+});
+
+it("leaves a second column one em away from the first in place", async () => {
+  const { id } = await sample([[["First", 160], ["I", 140], ["Side", 140, 38]]]);
+  const side = pdf.textObjects(id, 0).find(item => item.text === "Side")!;
+  const changed = await apply(edit(id, "First\nI"));
+  expect(pdf.textObjects(changed.id, 0).find(item => item.text === "Side")!.y).toBeCloseTo(side.y, 4);
+});

@@ -23,7 +23,9 @@ function firstObject(name: string) {
   return firstSheet().getByRole("button", { name, exact: true });
 }
 
-async function selectFile(path: string | null): Promise<void> {
+async function selectFile(path: string | null, valid = true): Promise<void> {
+  const tabs = page.getByRole("tab");
+  const before = await tabs.count();
   await app.evaluate(({ dialog }, selected) => {
     dialog.showOpenDialog = async () => ({
       canceled: selected === null,
@@ -31,6 +33,7 @@ async function selectFile(path: string | null): Promise<void> {
     });
   }, path);
   await page.getByRole("button", { name: "Открыть PDF", exact: true }).click();
+  if (path && valid) await expect(tabs).toHaveCount(before + 1);
 }
 
 test.beforeEach(async () => {
@@ -87,7 +90,7 @@ test("keeps the existing PDF after dialog cancellation and invalid input", async
   await expect(currentCanvas()).toHaveAttribute("aria-label", "Страница 1");
   const brokenPath = join(directory, "Повреждённый.pdf");
   writeFileSync(brokenPath, "broken");
-  await selectFile(brokenPath);
+  await selectFile(brokenPath, false);
   await expect(page.getByRole("alert")).toBeVisible();
   await page.getByRole("button", { name: "Следующая страница" }).click();
   await expect(currentCanvas()).toHaveAttribute("aria-label", "Страница 2");
@@ -163,7 +166,7 @@ test("edits a selected text object and opens the saved copy", async () => {
   await app.evaluate(({ dialog }) => {
     dialog.showSaveDialog = async () => ({ canceled: true, filePath: "" });
   });
-  const save = page.locator("header").getByRole("button", { name: "Сохранить копию", exact: true });
+  const save = page.locator("header").getByRole("button", { name: "Сохранить PDF", exact: true });
   await save.click();
   await expect(field).toHaveValue("Invoice 2026");
   await app.evaluate(({ dialog }, path) => {
@@ -488,7 +491,7 @@ test("ignores Ctrl+S on an unchanged multi-object line", async () => {
   await firstObject("One").click();
   const field = inlineField();
   await expect(field).toHaveValue("One Two");
-  await expect(page.locator("header").getByRole("button", { name: "Сохранить копию" })).toBeDisabled();
+  await expect(page.locator("header").getByRole("button", { name: "Сохранить PDF" })).toBeDisabled();
   await field.press("Control+s");
   await field.press("Escape");
   await expect(field).toHaveCount(0);

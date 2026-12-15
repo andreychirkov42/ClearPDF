@@ -37,10 +37,13 @@ function sheet(number: number) {
 }
 
 async function openFile(path: string) {
+  const tabs = page.getByRole("tab");
+  const count = await tabs.count();
   await app.evaluate(({ dialog }, selected) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });
   }, path);
   await button("Открыть PDF").click();
+  await expect(tabs).toHaveCount(count + 1);
   await expect(sheet(1).locator("canvas")).toBeVisible();
   await expect(page.getByRole("status")).toHaveCount(0);
 }
@@ -229,7 +232,7 @@ test("resolves real dimensions after jumping over a block of pages", async () =>
   }
 });
 
-test("keeps an uncommitted text edit open during wheel gestures", async () => {
+test("scrolls during a draft, keeping its caret and the new viewport on Escape", async () => {
   const pdf = await PDFDocument.create();
   const font = await pdf.embedFont(StandardFonts.Helvetica);
   for (let n = 0; n < 8; n++) pdf.addPage([600, 800]).drawText("Draft", { x: 45, y: 680, size: 20, font });
@@ -238,14 +241,100 @@ test("keeps an uncommitted text edit open during wheel gestures", async () => {
   await sheet(1).getByRole("button", { name: "Draft" }).click();
   const field = page.locator("textarea[aria-label='Текст фрагмента']");
   await field.fill("Not applied yet");
-  await page.mouse.move(260, 340);
+  const workspace = page.locator(".workspace");
+  await field.hover();
   await page.mouse.wheel(0, 4800);
-  await page.keyboard.press("End");
+  await expect(sheet(5)).toBeInViewport();
+  await expect(sheet(1)).not.toBeInViewport();
+  await expect(field).toBeFocused();
   await expect(field).toHaveValue("Not applied yet");
-  await expect(sheet(1)).toBeInViewport();
+  const scrolled = await workspace.evaluate(el => el.scrollTop);
   await page.keyboard.press("Escape");
+  await expectPage(5, 8);
+  expect(await workspace.evaluate(el => el.scrollTop)).toBe(scrolled);
   await expect(field).toHaveCount(0);
   await expect(page.locator(".format-bar")).toHaveCount(0);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(button("Отменить")).toBeDisabled();
+});
+
+test("fit width toggles back to the previous manual zoom", async () => {
+  await openBytes(createTestPdf());
+  await button("Увеличить масштаб").click();
+  await expect(button("125%")).toBeVisible();
+  const fit = button("По ширине");
+  const width = () => sheet(1).evaluate(el => el.clientWidth);
+  const manual = await width();
+  await fit.click();
+  await expect(fit).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(width).not.toBe(manual);
+  await fit.click();
+  await expect(fit).toHaveAttribute("aria-pressed", "false");
+  await expect.poll(width).toBe(manual);
+  await expect(button("125%")).toBeVisible();
+});
+
+test("repaints edit and undo in place without dropping the canvas or changing zoom", async () => {
+  await openBytes(createTestPdf("BT /F1 14 Tf 24 120 Td (First) Tj ET"));
+  await button("По ширине").click();
+  await button("Изменить текст").click();
+  const canvas = sheet(1).locator("canvas[aria-label]");
+  await expect(page.getByRole("status")).toHaveCount(0);
+  const initial = await canvas.evaluate(el => {
+    el.dataset.initialCanvas = "yes";
+    return { width: el.clientWidth, top: el.getBoundingClientRect().top };
+  });
+  const stable = async () => {
+    await expect(canvas).toHaveAttribute("data-initial-canvas", "yes");
+    expect(await canvas.evaluate(el => ({
+      width: el.clientWidth, top: el.getBoundingClientRect().top,
+    }))).toEqual(initial);
+  };
+  await sheet(1).getByRole("button", { name: "First" }).click();
+  await stable();
+  const field = page.getByLabel("Текст фрагмента");
+  await field.fill("Other");
+  await field.press("Control+Enter");
+  await expect(sheet(1).getByRole("button", { name: "Other" })).toBeVisible();
+  await stable();
+  await button("Отменить").click();
+  await expect(button("Повторить")).toBeEnabled();
+  await button("Изменить текст").click();
+  await expect(sheet(1).getByRole("button", { name: "First" })).toBeVisible();
+  await stable();
+});
+
+test("grabbing a scrollbar does not submit the open draft", async () => {
+  await openBytes(createTestPdf());
+  await button("Изменить текст").click();
+  await sheet(1).getByRole("button", { name: "ClearPDF native test" }).click();
+  const field = page.getByLabel("Текст фрагмента");
+  await field.fill("Pending");
+  const browserHandlesDrag = await page.locator(".workspace").evaluate(node => {
+    const rect = node.getBoundingClientRect();
+    return node.dispatchEvent(new MouseEvent("mousedown", {
+      bubbles: true, cancelable: true, clientX: rect.left + node.clientWidth, clientY: rect.top + 10,
+    }));
+  });
+  expect(browserHandlesDrag).toBe(true);
+  await expect(field).toHaveValue("Pending");
+  await field.press("Escape");
+});
+
+test("restores manual zoom and both scroll offsets when returning to a tab", async () => {
+  await openBytes(createTestPdf());
+  await button("Увеличить масштаб").click();
+  await button("Увеличить масштаб").click();
+  await expect(button("150%")).toBeVisible();
+  const workspace = page.locator(".workspace");
+  await workspace.evaluate(node => node.scrollTo(68, 420));
+  const offsets = () => workspace.evaluate(node => [node.scrollLeft, node.scrollTop]);
+  await expect.poll(offsets).toEqual([68, 420]);
+  const path = join(directory, "Сосед.pdf");
+  writeFileSync(path, createTestPdf());
+  await openFile(path);
+  await expect(page.getByRole("tab", { name: "Сосед.pdf" })).toHaveAttribute("aria-selected", "true");
+  await page.getByRole("tab", { name: "Чтение.pdf" }).click();
+  await expect(button("150%")).toBeVisible();
+  await expect.poll(offsets).toEqual([68, 420]);
 });

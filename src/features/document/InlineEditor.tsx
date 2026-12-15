@@ -1,36 +1,39 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { AlignCenter, AlignLeft, AlignRight, Bold, Check, Italic, Save, Trash2, WrapText, X } from "lucide-react";
-import { type TextEdit, MAX_FONT, MAX_PARAGRAPH, MIN_FONT, type TextFormat } from "../../../shared/contracts";
+import { AlignCenter, AlignLeft, AlignRight, Bold, Check, Italic, Trash2, WrapText, X } from "lucide-react";
+import { SaveButton } from "./SaveButton";
+import { type SaveMode, type TextEdit, MAX_FONT, MAX_PARAGRAPH, MIN_FONT, type TextFormat } from "../../../shared/contracts";
 import { faceName, startModel, withText, type Draft, type Face, type Model } from "./draft";
 import type { Viewer } from "./useDocument";
 import { joinRows, type Scope } from "./paragraph";
-import { FlowPreviewBar } from "./FlowPreview";
+import { FlowPreviewBar, useTypingFlow } from "./FlowPreview";
 import { useDraftPreview } from "./DraftPreview";
 import { restyle } from "./suggestions";
 import { characterAt, fragmentStart, type CaretPoint } from "./caret";
 import { inputMetrics, useTextFlow } from "./useTextFlow";
 import "./inline.css";
 
-interface Props { viewer: Viewer; draft: Draft; saveHost: HTMLDivElement | null }
+interface Props { dirtyChanged: (dirty: boolean) => void; viewer: Viewer; draft: Draft; saveHost: HTMLDivElement | null }
 type Patch = Partial<TextFormat>;
 const LEADING = [1, 1.15, 1.25, 1.5, 2];
 const alignments = [["left", "По левому краю", AlignLeft], ["center", "По центру", AlignCenter],
   ["right", "По правому краю", AlignRight]] as const;
 
-export function InlineEditor({ viewer: v, draft, saveHost }: Props) {
+export function InlineEditor({ viewer: v, draft, saveHost, dirtyChanged }: Props) {
   const [model, set] = useState(() => startModel(draft));
+  const [lines, setLines] = useState(0);
   const [preparing, prepare] = useState(false);
   const { text, format } = model;
   const isDirty = model.changed || text !== model.block.text;
   const isBusy = v.isBusy || preparing;
   const canFormat = !!draft.origin || !!draft.target?.style?.horizontal;
   const preview = useDraftPreview(draft, model, canFormat, isDirty, set);
+  const flow = useTypingFlow(draft, model, lines, preview.flow);
   useEffect(() => {
     window.clearPdf!.draftChanged(draft.id, isDirty);
-    return () => window.clearPdf!.draftChanged(draft.id, false);
-  }, [draft.id, isDirty]);
-  const close = () => { v.setDraft(null); v.setError(null); };
+    dirtyChanged(isDirty);
+  }, [draft.id, isDirty, dirtyChanged]);
+  const close = () => { window.clearPdf!.draftChanged(draft.id, false); dirtyChanged(false); v.setDraft(null); v.setError(null); };
   const change = (patch: Patch) => {
     const updated = restyle(model, patch);
     set(updated.changed ? updated : withText(draft, updated, text));
@@ -40,7 +43,7 @@ export function InlineEditor({ viewer: v, draft, saveHost }: Props) {
     set(withText(draft, model, value));
   };
   const submit = useSubmission(v, isDirty, isBusy, prepare, preview, close);
-  useTextFlow({ draft, model, flow: preview.flow, isBusy, canFormat, change, leave: point => void submit(false, point) });
+  useTextFlow({ draft, model, flow, isBusy, canFormat, change, leave: point => void submit(false, point) });
   useKeys({ isBusy, close, submit, change, canFormat, format, viewer: v, isDirty });
   return <>
     <nav className="toolbar format-bar" aria-label="Формат текста">
@@ -48,21 +51,19 @@ export function InlineEditor({ viewer: v, draft, saveHost }: Props) {
       <div className="spacer" />
       <Actions {...{ close, submit, isBusy }} isDirty={isDirty && !preview.hasIssue} remove={!draft.origin && !text.trim()} />
     </nav>
-    {saveHost && createPortal(<button className="primary" disabled={isBusy || (!isDirty && !v.document?.isDirty) || preview.hasIssue}
-      onClick={() => submit(true)} title="Сохранить копию · Ctrl+S" aria-label="Сохранить копию">
-      <Save /><span>Сохранить копию</span>
-    </button>, saveHost)}
+    {saveHost && createPortal(<SaveButton disabled={isBusy || (!isDirty && !v.document.isDirty) || preview.hasIssue}
+      save={mode => submit(true, undefined, false, mode)} />, saveHost)}
     {preview.banner}
-    {preview.flow && <FlowPreviewBar draft={draft} flow={preview.flow} isBusy={isBusy}
+    {flow && <FlowPreviewBar draft={draft} flow={flow} isBusy={isBusy}
       onContinue={point => void submit(false, point, !point)} />}
-    {createPortal(<EditorField cssWidth={v.cssWidth} {...{ model, draft, isBusy, updateText }} />, draft.sheet)}
+    {createPortal(<EditorField cssWidth={v.cssWidth} {...{ model, draft, isBusy, updateText, setLines }} />, draft.sheet)}
   </>;
 }
 
 function useSubmission(v: Viewer, isDirty: boolean, isBusy: boolean, prepare: (value: boolean) => void,
   preview: ReturnType<typeof useDraftPreview>, close: () => void) {
   const pending = useRef(false);
-  return async (save: boolean, point?: CaretPoint | null, shouldContinue = false) => {
+  return async (save: boolean, point?: CaretPoint | null, shouldContinue = false, mode: SaveMode = "as") => {
     if (pending.current || isBusy || preview.hasIssue) return;
     if (!isDirty && (save ? !v.document?.isDirty : point === undefined)) return;
     pending.current = true;
@@ -70,8 +71,8 @@ function useSubmission(v: Viewer, isDirty: boolean, isBusy: boolean, prepare: (v
     try {
       const report = isDirty ? await preview.submitEdit() : undefined;
       if (report) {
-        if (!report.edit || !await commit(v, report.edit, save)) return;
-      } else if (save && !await v.save()) return;
+        if (!report.edit || !await commit(v, report.edit, save, mode)) return;
+      } else if (save && !await v.save(mode)) return;
       close();
       v.setTool(save ? "view" : "text");
       if (shouldContinue && report?.flow?.continuation) {
@@ -92,8 +93,8 @@ function useSubmission(v: Viewer, isDirty: boolean, isBusy: boolean, prepare: (v
   };
 }
 
-async function commit(v: Viewer, edit: TextEdit, save: boolean) {
-  if (save) return v.run(api => api.saveEdit(edit), edit.pageIndex);
+async function commit(v: Viewer, edit: TextEdit, save: boolean, mode: SaveMode) {
+  if (save) return v.run(api => api.saveEdit(edit, mode), edit.pageIndex);
   return v.apply({ kind: "text", text: edit.text, index: edit.index, format: edit.format }, edit.pageIndex);
 }
 
@@ -220,14 +221,21 @@ function fieldStyle(draft: Draft, model: Model, cssWidth: number): CSSProperties
 function useVisibleField(field: React.RefObject<HTMLTextAreaElement | null>) {
   useLayoutEffect(() => {
     const input = field.current!;
-    const workspace = input.closest(".workspace");
+    const workspace = input.closest<HTMLElement>(".workspace");
     if (!workspace) return;
+    let height = workspace.clientHeight;
+    let linesHeight = 0;
     const observer = new ResizeObserver(() => {
+      if (!input.clientHeight || !workspace.clientHeight) return;
+      const isShrinking = workspace.clientHeight < height;
+      const hasGrown = linesHeight > 0 && input.clientHeight > linesHeight;
+      height = workspace.clientHeight;
+      linesHeight = input.clientHeight;
       const area = workspace.getBoundingClientRect();
       const bounds = input.getBoundingClientRect();
-      if (bounds.top < area.top || bounds.bottom > area.bottom ||
-          bounds.left < area.left || bounds.right > area.right) {
-        input.scrollIntoView({ block: "nearest", inline: "nearest" });
+      if (!isShrinking && !hasGrown) return;
+      if (bounds.bottom > area.bottom && (bounds.top < area.bottom || isShrinking)) {
+        workspace.scrollTop += bounds.bottom - area.bottom;
       }
     });
     observer.observe(workspace);
@@ -255,18 +263,25 @@ function useFieldPlacement(field: React.RefObject<HTMLTextAreaElement | null>, d
   }, [field, draft, block, format, original, cssWidth]);
 }
 
-function EditorField({ model, draft, isBusy, updateText, cssWidth }: Pick<Controls, "model" | "draft" | "isBusy"> & {
+function EditorField({ model, draft, isBusy, updateText, cssWidth, setLines }: Pick<Controls, "model" | "draft" | "isBusy"> & {
   cssWidth: number;
   updateText: (text: string) => void;
+  setLines: (lines: number) => void;
 }) {
   const field = useRef<HTMLTextAreaElement>(null);
+  const selection = useRef<{ scope: Scope; start: number; end: number } | null>(null);
   const { block, format } = model;
   useLayoutEffect(() => {
     const input = field.current!;
     const start = fragmentStart(block, draft.target);
     const offset = characterAt(draft.target?.text ?? "", draft.offset ?? 0, inputMetrics(input).measure);
     input.focus({ preventScroll: true });
-    input.setSelectionRange(start + offset, start + offset);
+    const saved = selection.current;
+    if (saved?.scope === model.scope) input.setSelectionRange(saved.start, saved.end);
+    else input.setSelectionRange(start + offset, start + offset);
+    return () => {
+      selection.current = { scope: model.scope, start: input.selectionStart, end: input.selectionEnd };
+    };
   }, [model.scope]);
   useFieldPlacement(field, draft, model, cssWidth);
   useVisibleField(field);
@@ -277,7 +292,10 @@ function EditorField({ model, draft, isBusy, updateText, cssWidth }: Pick<Contro
     const resize = () => {
       if (!input.isConnected) return;
       input.style.height = "auto";
-      input.style.height = input.scrollHeight + "px";
+      const height = input.scrollHeight;
+      input.style.height = height + "px";
+      const lineHeight = parseFloat(getComputedStyle(input).lineHeight);
+      setLines(Math.round(height / lineHeight));
     };
     resize();
     if (document.fonts.status === "loading") void document.fonts.ready.then(resize);

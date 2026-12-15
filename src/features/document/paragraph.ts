@@ -1,3 +1,4 @@
+import { WORD_GAP_EM } from "../../../shared/column";
 import { MAX_FRAGMENTS, MAX_LINES, type Box, type TextObject } from "../../../shared/contracts";
 
 export type Scope = "fragment" | "line" | "paragraph" | "flow";
@@ -5,7 +6,6 @@ export type Block = Box & { items: readonly TextObject[]; text: string };
 
 const SIZE_EPSILON = 0.06;
 const BASELINE_EPSILON = 0.16;
-const MAX_GAP = 0.8;
 const MIN_SPACE = 0.13;
 const LEFT_INDENT = 0.7;
 const MIN_LEADING = 0.92;
@@ -35,7 +35,7 @@ function linesFor(items: readonly TextObject[], seed: TextObject, aspect: number
     for (const item of row.sort((a, b) => a.x - b.x)) {
       const previous = line.at(-1);
       const gap = previous && (item.x - previous.x - previous.width) * aspect / em(seed);
-      if (gap === undefined || gap > MAX_GAP || gap < -MIN_SPACE) {
+      if (gap === undefined || gap > WORD_GAP_EM || gap < -MIN_SPACE) {
         line = [];
         lines.push(line);
       }
@@ -69,18 +69,23 @@ function paragraph(lines: TextObject[][], chosen: TextObject[], aspect: number) 
   return result.length > MAX_LINES || result.flat().length > MAX_FRAGMENTS ? [chosen] : result;
 }
 
+// Some PDF fonts map every space to NBSP. Let the input wrap these runs at word boundaries.
+function editableText(text: string) {
+  return !text.includes(" ") && /\u00a0.*\u00a0/u.test(text) ? text.replaceAll("\u00a0", " ") : text;
+}
+
 export function blockFor(items: readonly TextObject[], seed: TextObject, scope: Scope, aspect: number): Block {
-  if (scope === "fragment" || !seed.style?.horizontal) return { ...seed, items: [seed] };
+  if (scope === "fragment" || !seed.style?.horizontal) return { ...seed, text: editableText(seed.text), items: [seed] };
   const lines = linesFor(items, seed, aspect);
   const chosen = lines.find(line => line.includes(seed));
-  if (!chosen || chosen.length > MAX_FRAGMENTS) return { ...seed, items: [seed] };
+  if (!chosen || chosen.length > MAX_FRAGMENTS) return { ...seed, text: editableText(seed.text), items: [seed] };
   const rows = scope === "line" ? [chosen] : paragraph(lines, chosen, aspect);
   const selected = rows.flat();
   const x = Math.min(...selected.map(item => item.x));
   const y = Math.min(...selected.map(item => item.y));
   const width = Math.max(...selected.map(item => item.x + item.width)) - x;
   const height = Math.max(...selected.map(item => item.y + item.height)) - y;
-  return { x, y, width, height, items: selected, text: rows.map(row => lineText(row, aspect)).join("\n") };
+  return { x, y, width, height, items: selected, text: rows.map(row => editableText(lineText(row, aspect))).join("\n") };
 }
 
 export function wrapLines(text: string, width: number, measure: (line: string) => number) {

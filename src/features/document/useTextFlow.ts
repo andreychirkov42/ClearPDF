@@ -91,6 +91,10 @@ export function useTextFlow({ draft, model, flow, isBusy, canFormat, leave, chan
       const target = event.target;
       if (event.button !== 0 || !(target instanceof Element) || !target.closest(".workspace")) return;
       if (target.closest(".inline-edit, button, input, .progress, .hint")) return;
+      if (target.matches(".workspace")) {
+        const bounds = target.getBoundingClientRect();
+        if (event.clientX - bounds.left >= target.clientWidth || event.clientY - bounds.top >= target.clientHeight) return;
+      }
       event.preventDefault();
       if (isBusy) return;
       const sheet = target.closest<HTMLElement>(".page-sheet");

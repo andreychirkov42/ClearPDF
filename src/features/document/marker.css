@@ -1,0 +1,36 @@
+.draw-layer .mark { mix-blend-mode: multiply; }
+.marker-tools { display: flex; position: relative; align-items: center; }
+.toolbar .marker-tools [data-tool=highlight] { padding-right: 5px; border-radius: 7px 0 0 7px; }
+.marker-tools i { display: flex; padding-bottom: 1px; border-bottom: 3px solid; }
+.toolbar .marker-tools button.marker-config {
+  min-width: 20px; padding-inline: 3px; border-radius: 0 7px 7px 0; color: var(--muted);
+}
+.marker-config svg { width: 14px; }
+.marker-tools [aria-pressed=true] + button.marker-config, .marker-tools .marker-config[aria-expanded=true] {
+  color: var(--accent); background: var(--active);
+}
+.toolbar .marker-tools .marker-config:hover:enabled { color: var(--ink); background: var(--hover); }
+.marker-palette {
+  position: absolute; z-index: 8; top: calc(100% + 7px); left: 50%; transform: translateX(-50%);
+  width: 238px; padding: 14px; border: 1px solid var(--edge); border-radius: 12px;
+  background: var(--surface); box-shadow: 0 6px 24px #0003;
+}
+.marker-colors { display: flex; justify-content: space-between; align-items: center; }
+.toolbar .marker-colors button, .marker-custom {
+  display: grid; place-items: center; width: 23px; height: 23px; min-width: 23px; min-height: 23px;
+  border-radius: 50%; padding: 0; color: #15202f; border: 1px solid #0001;
+}
+.toolbar .marker-colors button[aria-pressed=true] { outline: 1px solid var(--ink); outline-offset: 2px; }
+.toolbar .marker-colors button:focus-visible, .marker-custom:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+.marker-colors button svg { color: #15202f; width: 15px; height: 15px; stroke-width: 3; }
+.marker-custom { position: relative; background: var(--hover); color: var(--ink); }
+.marker-custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.marker-opacity {
+  display: grid; grid-template-columns: 1fr auto; align-items: center; row-gap: 8px; margin-top: 16px;
+  font-size: 12px; color: var(--ink);
+}
+.marker-opacity span { color: var(--muted); font-variant-numeric: tabular-nums; }
+.marker-opacity input { grid-column: 1 / -1; width: 100%; margin: 0; cursor: pointer; accent-color: var(--blue); }
+@media (max-width: 845px) {
+  .toolbar [data-tool=insert] span { display: none; }
+}
