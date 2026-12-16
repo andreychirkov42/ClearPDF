@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { isTextEdit, type TextObject, type TextFormat } from "../../shared/contracts";
+import { startModel, faceName, type Draft } from "../../src/features/document/draft";
+import { restyle } from "../../src/features/document/suggestions";
 import { blockFor, wrapLines, joinRows } from "../../src/features/document/paragraph";
 
 const format: TextFormat = {
@@ -50,6 +52,23 @@ describe("editing a PDF paragraph", () => {
     expect(blockFor(items, items[1], "line", 0.75).text).toBe("Новый текст");
     expect(blockFor(items, items[1], "fragment", 0.75).text).toBe("текст");
   });
+});
+
+it("keeps a Word subset and its edited continuation in one Times New Roman paragraph", () => {
+  const style = { family: "TimesNewRomanPSMT", displayFamily: "Chrome Serif", color: "#000000", size: 14.125,
+    em: 0.02, baseline: 0.2, horizontal: true, bold: false, italic: false };
+  const top = { x: 0.1, y: 0.18, width: 0.6, height: 0.02, index: 0, text: "непосильно,", style };
+  const next = { ...top, y: 0.207, index: 1, text: "рынка ещё",
+    style: { ...style, family: "Times New Roman Regular", displayFamily: "Times New Roman", baseline: 0.227 } };
+  const draft = { pageWidth: 595, pageHeight: 700, target: top, items: [top, next] } as unknown as Draft;
+  const model = startModel(draft, "paragraph");
+  expect(faceName(model)).toBe("Times New Roman");
+  expect(model.text).toBe("непосильно,\nрынка ещё");
+  expect(model.format.size).toBe(14.125);
+  expect(model.format.lineHeight).toBeCloseTo(1.35);
+  expect(startModel(draft).format.lineHeight).toBeCloseTo(1.35);
+  expect(faceName(restyle(model, { bold: true }))).toBe("Times New Roman");
+  expect(faceName(restyle(model, { family: "sans" }))).toBe("Clear Sans");
 });
 
 it("joins selected lines without removing hyphens, punctuation or paragraph breaks", () => {

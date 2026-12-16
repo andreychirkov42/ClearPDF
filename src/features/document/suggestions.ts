@@ -1,3 +1,4 @@
+import { windowsFamily } from "../../../shared/font-family";
 import { MIN_FONT, type TextPreview, type TextFormat } from "../../../shared/contracts";
 import type { Model } from "./draft";
 
@@ -22,9 +23,12 @@ export function restyle(model: Model, patch: Partial<TextFormat>): Model {
   const { sourceFormat, ...base } = model;
   if (patch.family !== undefined) return { ...base, original: false, changed: true, format };
   if (sourceFormat && sameStyle(format, sourceFormat)) {
-    return { ...model, original: model.block.items.length === 1, changed: false, format: sourceFormat };
+    return { ...model, original: model.block.items.length > 0, changed: false, format: sourceFormat };
   }
-  return { ...model, original: false, changed: true, format };
+  const face = model.block.items[0]?.style;
+  const original = !!sourceFormat && !!face && (!!windowsFamily(face.family) ||
+    (format.bold === sourceFormat.bold && format.italic === sourceFormat.italic));
+  return { ...model, original, changed: true, format };
 }
 
 export async function suggestFont(model: Model, check: Check, signal?: AbortSignal) {

@@ -1,0 +1,11 @@
+.image-tools { display: flex; gap: 8px; }
+.crop-preview {
+  position: relative; max-width: 100%; margin: auto; overflow: hidden;
+  touch-action: none; cursor: crosshair; user-select: none;
+}
+.crop-preview canvas { display: block; position: absolute; width: 100%; height: 100%; pointer-events: none; }
+.crop-area {
+  position: absolute; box-shadow: 0 0 0 100vmax #08122299;
+  outline: 2px solid var(--focus); outline-offset: -2px; pointer-events: none;
+}
+.dimensions.crop-fields { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }

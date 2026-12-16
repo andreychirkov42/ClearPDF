@@ -21,6 +21,10 @@ export function previewFailure(error: unknown): TextPreview {
 
 export function matchesText(actual: readonly TextObject[], expected: readonly string[]): boolean {
   // PDFium can collapse runs of spaces on extraction, preserving their advances.
-  return actual.length === expected.length && actual.every((item, index) =>
-    item.text === expected[index] || item.text === expected[index].replace(/ {2,}/g, " "));
+  return actual.length === expected.length && actual.every((item, index) => {
+    if (item.text === expected[index]) return true;
+    const value = item.text.replaceAll("\u00a0", " ");
+    const wanted = expected[index].replaceAll("\u00a0", " ");
+    return value === wanted || value === wanted.replace(/ {2,}/g, " ");
+  });
 }

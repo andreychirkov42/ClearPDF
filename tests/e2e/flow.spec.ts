@@ -85,6 +85,30 @@ async function appendLines(...lines: string[]) {
   await expect(field).toHaveCount(0);
 }
 
+test("pressing Enter, wrapping and changing size retain the original font in the editor and PDF", async () => {
+  await prepare([["First", topLine], ["Second", topLine - lineStep]]);
+  await line(1, "First").click();
+  const field = page.getByLabel("Текст фрагмента", { exact: true });
+  const font = page.getByLabel("Шрифт", { exact: true });
+  const face = () => field.evaluate(e => getComputedStyle(e).fontFamily);
+  const original = await face();
+  await field.fill("A longer sequence of words that wraps");
+  await expect(font).toHaveValue("original");
+  expect(await face()).toEqual(original);
+  await field.fill("First\nExtra");
+  await expect(font).toHaveValue("original");
+  await page.getByLabel("Размер шрифта", { exact: true }).fill("11");
+  await expect(font).toHaveValue("original");
+  expect(await face()).toEqual(original);
+  await field.press("Control+Enter");
+  await expect(field).toHaveCount(0);
+  await line(1, "Extra").click();
+  await expect(font.locator("option:checked")).toContainText("Helvetica");
+  await page.getByLabel("Область правки", { exact: true }).selectOption("paragraph");
+  await expect(font).toHaveValue("original");
+  expect(await face()).toEqual(original);
+});
+
 test("line editing shifts the following line by one leading and supports undo and redo", async () => {
   await prepare([["First", topLine], ["Next", topLine - lineStep]]);
   const initial = await lineTop(1, "Next");
@@ -225,6 +249,9 @@ test("continuous typing wraps over multiple pages without Enter and preserves ev
   await line(1, "Last").click();
   const field = page.getByLabel("Текст фрагмента");
   await field.fill(content);
+  // Standard Helvetica has no Cyrillic. A wrap must not silently switch families.
+  await expect(page.getByLabel("Шрифт", { exact: true })).toHaveValue("original");
+  await button("Выбрать DejaVu Sans").click();
   await expect(page.locator(".flow-status")).toBeVisible();
   await field.press("Control+Enter");
   await expect(field).toHaveCount(0);

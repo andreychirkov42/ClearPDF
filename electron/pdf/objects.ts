@@ -1,4 +1,5 @@
 import type { LibraryHandle } from "koffi";
+import { cropImage, imageBindings, MAX_IMAGE_PIXELS, rotateImage } from "./image-tools.js";
 import type { Box, ImageObject, NoteObject, ObjectEdit } from "../../shared/contracts.js";
 import { DEFAULT_MARKER, isMarkerStyle, MAX_MARKER_OPACITY } from "../../shared/contracts.js";
 import type { PdfiumApi } from "./bindings.js";
@@ -7,7 +8,6 @@ const IMAGE = 3;
 const GRID = 1_000_000;
 const MAX_PAGE_OBJECTS = 100_000;
 const MAX_IMAGES = 3000;
-const MAX_PIXELS = 16_777_216;
 const BYTES_PER_PIXEL = 4;
 const MAX_CHANNEL = 255;
 const BGRA = 4;
@@ -25,6 +25,7 @@ type AnnotationEdit = Exclude<ObjectEdit, ImageEdit>;
 
 export function objectBindings(library: LibraryHandle) {
   return {
+    ...imageBindings(library),
     unproject: library.func("int FPDF_DeviceToPage(void *page, int x, int y, int width, int height, int rotation, int dx, int dy, _Out_ double *px, _Out_ double *py)"),
     newImage: library.func("void *FPDFPageObj_NewImageObj(void *document)"),
     setImageBitmap: library.func("int FPDFImageObj_SetBitmap(void *pages, int count, void *object, void *bitmap)"),
@@ -114,10 +115,10 @@ function resizedMatrix(api: PdfiumApi, page: unknown, object: unknown, target: B
   return result;
 }
 
-function loadPixels(api: PdfiumApi, object: unknown, edit: ImageEdit) {
+function loadPixels(edit: ImageEdit, placement: Float32Array) {
   const { pixels, pixelWidth: w, pixelHeight: h } = edit;
   if (!w || !h || !Number.isSafeInteger(w) || !Number.isSafeInteger(h) || w < 1 || h < 1 ||
-    w * h > MAX_PIXELS || !(pixels instanceof Uint8Array) || pixels.length !== w * h * BYTES_PER_PIXEL) {
+    w * h > MAX_IMAGE_PIXELS || !(pixels instanceof Uint8Array) || pixels.length !== w * h * BYTES_PER_PIXEL) {
     throw new Error("Не удалось прочитать пиксели изображения.");
   }
   const data = Buffer.from(pixels);
@@ -125,7 +126,11 @@ function loadPixels(api: PdfiumApi, object: unknown, edit: ImageEdit) {
     data[offset] = pixels[offset + 2];
     data[offset + 2] = pixels[offset];
   }
-  const bitmap = api.createBitmap(w, h, BGRA, data, w * BYTES_PER_PIXEL);
+  return { width: w, height: h, data, placement };
+}
+
+function embedPixels(api: PdfiumApi, object: unknown, { width, height, data }: ReturnType<typeof loadPixels>) {
+  const bitmap = api.createBitmap(width, height, BGRA, data, width * BYTES_PER_PIXEL);
   if (!bitmap) throw new Error("Не удалось загрузить изображение.");
   try {
     if (!api.setImageBitmap(null, 0, object, bitmap)) throw new Error("Не удалось встроить изображение.");
@@ -134,18 +139,18 @@ function loadPixels(api: PdfiumApi, object: unknown, edit: ImageEdit) {
   }
 }
 
-function insertReplacement(api: PdfiumApi, page: unknown, document: unknown, edit: ImageEdit, matrix: Float32Array) {
+function insertReplacement(api: PdfiumApi, page: unknown, document: unknown, index: number, pixels: ReturnType<typeof loadPixels>) {
   // Image streams can be shared across pages. Insert an independent object at the same z-position.
   const image = api.newImage(document);
   if (!image) throw new Error("Не удалось создать изображение.");
   try {
-    loadPixels(api, image, edit);
-    if (!api.setObjectMatrix(image, matrix)) throw new Error("Не удалось разместить изображение.");
+    embedPixels(api, image, pixels);
+    if (!api.setObjectMatrix(image, pixels.placement)) throw new Error("Не удалось разместить изображение.");
   } catch (error) {
     api.destroyObject(image);
     throw error;
   }
-  if (!api.insertObject(page, image, edit.index)) throw new Error("Не удалось вставить изображение.");
+  if (!api.insertObject(page, image, index)) throw new Error("Не удалось вставить изображение.");
 }
 
 function updateImage(api: PdfiumApi, page: unknown, document: unknown, edit: ImageEdit) {
@@ -155,12 +160,17 @@ function updateImage(api: PdfiumApi, page: unknown, document: unknown, edit: Ima
   }
   const object = api.objectAt(page, index);
   if (!object || api.objectType(object) !== IMAGE) throw new Error("Выбранный объект не является изображением.");
-  if (action === "move") {
+  if (action === "rotate") {
+    rotateImage(api, object, pageBounds(api, page, { x: 0, y: 0, width: 1, height: 1 }));
+  } else if (action === "move") {
     const matrix = resizedMatrix(api, page, object, edit);
     if (!api.setObjectMatrix(object, matrix)) throw new Error("Не удалось переместить изображение.");
   } else {
-    if (action === "replace") insertReplacement(api, page, document, edit, resizedMatrix(api, page, object, edit));
-    else if (action !== "delete") throw new Error("Недопустимая операция с изображением.");
+    if (action === "replace" || action === "crop") {
+      const pixels = action === "crop" ? cropImage(api, document, page, object, pageBounds(api, page, edit))
+        : loadPixels(edit, resizedMatrix(api, page, object, edit));
+      insertReplacement(api, page, document, index, pixels);
+    } else if (action !== "delete") throw new Error("Недопустимая операция с изображением.");
     if (!api.removeObject(page, object)) throw new Error("Не удалось удалить изображение.");
     api.destroyObject(object);
   }

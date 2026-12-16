@@ -40,6 +40,53 @@ afterAll(() => {
   rmSync(folder, { recursive: true, force: true });
 });
 
+it("keeps the PDF font, size and text origin across a page break after saving", async () => {
+  const { id } = await sample([[["First", 18, 30, 12.375]]]);
+  const before = pdf.textObjects(id, 0)[0].style!;
+  const input = edit(id, "First\nNext", { preserveFont: true, size: before.size });
+  expect(pdf.preview(input)).toMatchObject({ kind: "ok", flow: { addedPages: 1 } });
+  const path = join(folder, "Original face.pdf");
+  pdf.saveEdit(input, path);
+  const reopened = pdf.open(path);
+  for (const index of [0, 1]) {
+    const [item] = pdf.textObjects(reopened.id, index);
+    expect(item.style).toMatchObject({ family: before.family, size: before.size, bold: before.bold, italic: before.italic });
+    expect(item.style!.originX).toBeCloseTo(before.originX!, 5);
+  }
+});
+
+it("rejects a request to borrow a font for an insertion or with an invalid flag", () => {
+  const insert = edit("doc", "One", { flow: undefined, indices: [], origin: { x: 0.1, y: 0.2 }, preserveFont: true });
+  expect(isTextEdit(insert)).toBe(false);
+  expect(isTextEdit(edit("doc", "One", { preserveFont: "yes" as unknown as true }))).toBe(false);
+});
+
+it("uses the same Windows typeface when a subset lacks a new Cyrillic letter", () => {
+  const path = join(folder, "subset.pdf");
+  writeFileSync(path, createTestPdf("BT /F1 14 Tf 20 154 Td (Text) Tj ET", "ABCDEF+TimesNewRomanPSMT"));
+  const { id } = pdf.open(path);
+  const input = edit(id, "рынка ещё\nЁжик", { preserveFont: true, size: 14, family: "serif" });
+  expect(pdf.preview(input)).toMatchObject({ kind: "ok" });
+  const result = join(folder, "updated-subset.pdf");
+  pdf.saveEdit(input, result);
+  const saved = pdf.open(result);
+  const lines = pdf.textObjects(saved.id, 0);
+  expect(lines.map(l => l.text.replaceAll("\u00a0", " "))).toEqual(["рынка ещё", "Ёжик"]);
+  expect(lines.map(l => l.style?.displayFamily)).toEqual(["Times New Roman", "Times New Roman"]);
+  expect(lines[1].height).toBeGreaterThan(0.05);
+});
+
+it("embeds the requested bold italic variant without changing Times New Roman", () => {
+  const path = join(folder, "variant.pdf");
+  writeFileSync(path, createTestPdf("BT /F1 14 Tf 20 154 Td (Text) Tj ET", "ABCDEF+TimesNewRomanPSMT"));
+  const { id } = pdf.open(path);
+  const input = edit(id, "Тест", { preserveFont: true, size: 14, family: "serif", bold: true, italic: true });
+  const result = pdf.saveEdit(input, join(folder, "styled.pdf"));
+  expect(pdf.textObjects(result.id, 0)[0].style).toMatchObject({
+    displayFamily: "Times New Roman", size: 14, bold: true, italic: true,
+  });
+});
+
 it("validates flow modes and rejects an unanchored reflow", () => {
   expect(isTextEdit(edit("doc", "One", { flow: "column" }))).toBe(true);
   expect(isTextEdit(edit("doc", "One", { flow: "other" as "auto" }))).toBe(false);

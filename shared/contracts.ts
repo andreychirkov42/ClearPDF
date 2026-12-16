@@ -45,6 +45,8 @@ export interface ClearPdfApi {
 }
 
 export interface TextStyle {
+  readonly displayFamily?: string;
+  readonly subset?: string;
   readonly size: number;
   readonly family: string;
   readonly color: string;
@@ -57,6 +59,7 @@ export interface TextStyle {
 }
 
 export interface TextFormat {
+  readonly preserveFont?: true;
   readonly flow?: "auto" | "column";
   readonly indices: readonly number[];
   readonly family: "sans" | "serif" | "mono";
@@ -127,7 +130,8 @@ const boxFields = ["x", "y", "width", "height"];
 function validFormat(value: TextFormat, index: number, text: string) {
   if (!value || typeof value !== "object" || !Array.isArray(value.indices)) return false;
   if (!onlyFields(value, ["indices", "family", "color", "size", "bold", "italic", "align",
-    "lineHeight", "width", "origin", "flow"])) return false;
+    "lineHeight", "width", "origin", "flow", "preserveFont"])) return false;
+  if (value.preserveFont !== undefined && (value.preserveFont !== true || value.origin !== undefined)) return false;
   const { indices, family, color, size, bold, italic, align, lineHeight, width, origin } = value;
   if (indices.length > MAX_FRAGMENTS || Object.keys(indices).length !== indices.length) return false;
   if (value.flow !== undefined && (origin !== undefined ||
@@ -186,7 +190,7 @@ export function isMarkerStyle({ color, opacity }: Partial<MarkerStyle>) {
 }
 
 export type ObjectEdit =
-  | (ImageObject & {kind: "image"; action: "replace" | "delete" | "move";
+  | (ImageObject & {kind: "image"; action: "replace" | "delete" | "move" | "rotate" | "crop";
       pixels?: Uint8Array; pixelWidth?: number; pixelHeight?: number})
   | {kind: "note"; x: number; y: number; text: string}
   | (Box & Partial<MarkerStyle> & {kind: "highlight"});
@@ -238,7 +242,7 @@ export function isEditRequest(value: unknown): value is EditRequest {
     case "image":
       return onlyFields(change, ["kind", "index", "action", ...boxFields]) &&
         Number.isSafeInteger(change.index) && change.index >= 0 && isBox(change) &&
-        ["delete", "replace", "move"].includes(change.action);
+        ["delete", "replace", "move", "rotate", "crop"].includes(change.action);
     case "text": return onlyFields(change, ["kind", ...textFields]) && isTextEdit({ ...change, documentId, pageIndex });
     case "note":
       return onlyFields(change, ["kind", "x", "y", "text"]) &&

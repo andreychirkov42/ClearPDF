@@ -41,6 +41,20 @@ function apply(documentId: string, text: string, style = format, pageIndex = 0) 
   });
 }
 
+it("uses the source face for a multi-object block and reports missing glyphs without substituting", async () => {
+  const { id } = pdf.open(source);
+  const before = pdf.textObjects(id, 0)[1];
+  const style = { ...format, preserveFont: true as const, bold: false, italic: false };
+  expect(pdf.preview({ documentId: id, index: before.index, pageIndex: 0, text: "Два\nСлова", format: style }))
+    .toMatchObject({ kind: "font" });
+  const updated = await apply(id, "Two\nWords", style);
+  const items = pdf.textObjects(updated.id, 0);
+  for (const item of items.slice(1, 3)) {
+    expect(item.style!.family).toBe(before.style!.family);
+    expect(item.style!.originX).toBeCloseTo(before.style!.originX!, 5);
+  }
+});
+
 it("reads font and baseline in page units and reports original dimensions separately from the bitmap", () => {
   const { id } = pdf.open(source);
   const old = pdf.textObjects(id, 0)[1];

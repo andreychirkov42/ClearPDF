@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type MouseEvent } from "react";
 import type { Box, ImageObject, PageFrame, TextObject } from "../../../shared/contracts";
 import { textAt } from "./caret";
+import { Crop, RotateCw } from "lucide-react";
+import { CropPanel } from "./CropPanel";
 import type { Viewer } from "./useDocument";
 
 export function position(box: Box) {
@@ -106,7 +108,7 @@ export function TextEditor({ viewer: v, frame, isCurrent }: Props & { isCurrent:
       style={position(item)} onClick={event => edit(event, item)} disabled={v.isBusy} />)}
     {isCurrent && items && !items.length && <div className="hint">{isText ?
       "Нет доступных фрагментов текста. Возможно, это скан." : "Нет доступных изображений"}</div>}
-    {selected && <ImageDialog viewer={v} item={selected} close={close} />}
+    {selected && <ImageDialog viewer={v} item={selected} frame={frame} close={close} />}
   </div>;
 }
 
@@ -121,15 +123,26 @@ export function Modal({ viewer: v, close, title, children }: DialogProps & { tit
   </dialog>;
 }
 
-function ImageDialog({ viewer: v, item, close }: DialogProps & { item: ImageObject }) {
+function ImageDialog({ viewer: v, item, frame, close }: DialogProps & { item: ImageObject; frame: PageFrame }) {
   const [box, setBox] = useState(item);
+  const [isCropping, setCropping] = useState(false);
+  const hasChanges = box !== item && (box.x !== item.x || box.y !== item.y || box.width !== item.width || box.height !== item.height);
+  if (isCropping) return <Modal title="Обрезка изображения" viewer={v} close={close}>
+    <CropPanel item={item} viewer={v} frame={frame} back={() => { setCropping(false); v.setError(null); }} />
+  </Modal>;
   const apply = (action: "move" | "replace" | "delete") =>
     v.apply({ ...box, kind: "image", action });
   const fields = [["x", "Слева"], ["y", "Сверху"], ["width", "Ширина"], ["height", "Высота"]] as const;
   const invalid = box.x < 0 || box.y < 0 || box.width <= 0 || box.height <= 0 ||
     box.x + box.width > 1 + Number.EPSILON || box.y + box.height > 1 + Number.EPSILON;
   return <Modal title="Изображение" viewer={v} close={close}>
-    <p>Положение и размер в процентах от страницы. Новый PNG или JPEG займёт эту область.</p>
+    <div className="image-tools">
+      <button className="secondary" disabled={v.isBusy || invalid || hasChanges}
+        onClick={() => v.apply({ ...item, kind: "image", action: "rotate" })}><RotateCw />Повернуть на 90°</button>
+      <button className="secondary" disabled={v.isBusy || invalid || hasChanges}
+        onClick={() => { setCropping(true); v.setError(null); }}><Crop />Обрезать</button>
+    </div>
+    <p>{hasChanges ? "Перед поворотом или обрезкой примените новые размеры." : "Положение и размер в процентах от страницы."}</p>
     <div className="dimensions">{fields.map(([key, title]) =>
       <label key={key}>{title}, %
         <input type="number" step="any" min={0} max={100} value={Number((box[key] * 100).toFixed(4))}

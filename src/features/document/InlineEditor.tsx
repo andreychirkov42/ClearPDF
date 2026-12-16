@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { AlignCenter, AlignLeft, AlignRight, Bold, Check, Italic, Trash2, WrapText, X } from "lucide-react";
+import { windowsFamily } from "../../../shared/font-family";
 import { SaveButton } from "./SaveButton";
 import { type SaveMode, type TextEdit, MAX_FONT, MAX_PARAGRAPH, MIN_FONT, type TextFormat } from "../../../shared/contracts";
-import { faceName, startModel, withText, type Draft, type Face, type Model } from "./draft";
+import { faceName, startModel, type Draft, type Face, type Model } from "./draft";
 import type { Viewer } from "./useDocument";
 import { joinRows, type Scope } from "./paragraph";
 import { FlowPreviewBar, useTypingFlow } from "./FlowPreview";
@@ -35,12 +36,11 @@ export function InlineEditor({ viewer: v, draft, saveHost, dirtyChanged }: Props
   }, [draft.id, isDirty, dirtyChanged]);
   const close = () => { window.clearPdf!.draftChanged(draft.id, false); dirtyChanged(false); v.setDraft(null); v.setError(null); };
   const change = (patch: Patch) => {
-    const updated = restyle(model, patch);
-    set(updated.changed ? updated : withText(draft, updated, text));
+    set(restyle(model, patch));
   };
   const updateText = (value: string) => {
     v.setError(null);
-    set(withText(draft, model, value));
+    set({ ...model, text: value });
   };
   const submit = useSubmission(v, isDirty, isBusy, prepare, preview, close);
   useTextFlow({ draft, model, flow, isBusy, canFormat, change, leave: point => void submit(false, point) });
@@ -144,10 +144,12 @@ function Options({ draft, model, set, change, isDirty, canFormat, isBusy }: Cont
   set: (model: Model) => void; isDirty: boolean;
 }) {
   const { format, scope, original } = model;
+  const pdfName = draft.target?.style?.family ?? "";
+  const displayName = windowsFamily(pdfName) ?? pdfName.replace(/^DejaVu(?=Sans|Serif)/i, "DejaVu ");
   const updateFace = (family: Face) => {
     if (family !== "original") return change({ family });
     const base = startModel(draft, scope);
-    set(withText(draft, base, model.text));
+    set({ ...base, text: model.text });
   };
   return <fieldset disabled={isBusy || !canFormat} className="font-tools"
     onMouseDown={event => { if ((event.target as Element).closest("button")) event.preventDefault(); }}>
@@ -156,10 +158,10 @@ function Options({ draft, model, set, change, isDirty, canFormat, isBusy }: Cont
       <option value="fragment">Фрагмент</option><option value="line">Строка</option>
       <option value="paragraph">Абзац</option><option value="flow">Колонка</option>
     </select>}
-    <select aria-label="Шрифт" title={original ? (draft.target?.style?.family || "Исходный шрифт") : "Шрифт"} value={original ? "original" : format.family}
+    <select aria-label="Шрифт" title={original ? (displayName || "Исходный шрифт") : "Шрифт"} value={original ? "original" : format.family}
       onChange={e => updateFace(e.target.value as Face)}>
-      {model.block.items.length === 1 && !model.text.includes("\n") &&
-        <option value="original">PDF · {draft.target?.style?.family?.replace(/^DejaVu(?=Sans|Serif)/i, "DejaVu ") || "Исходный"}</option>}
+      {model.block.items.length > 0 &&
+        <option value="original">PDF · {displayName || "Исходный"}</option>}
       <option value="sans">DejaVu Sans</option><option value="serif">DejaVu Serif</option>
       <option value="mono">DejaVu Mono</option>
     </select>
@@ -179,12 +181,14 @@ function Options({ draft, model, set, change, isDirty, canFormat, isBusy }: Cont
       title={title} aria-label={title} onClick={() => change({ align: key })}><Icon /></button>)}
     <select value={format.lineHeight} aria-label="Межстрочный интервал" title="Межстрочный интервал"
       onChange={e => change({ lineHeight: Number(e.target.value) })}>
+      {model.sourceFormat && !LEADING.includes(model.sourceFormat.lineHeight) &&
+        <option value={model.sourceFormat.lineHeight}>{Number(model.sourceFormat.lineHeight.toFixed(2))}×</option>}
       {LEADING.map(n => <option key={n} value={n}>{n}×</option>)}
     </select>
     {scope === "paragraph" && model.text.includes("\n") &&
       <button className="join-lines" title="Объединить строки и переносить слова автоматически"
         aria-label="Объединить строки" onClick={() => {
-          set(withText(draft, model, joinRows(model.text)));
+          set({ ...model, text: joinRows(model.text) });
           draft.sheet.querySelector("textarea")?.focus({ preventScroll: true });
         }}><WrapText /><span>Объединить строки</span></button>}
   </fieldset>;

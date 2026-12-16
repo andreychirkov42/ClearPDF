@@ -1,3 +1,4 @@
+import { windowsFamily } from "../../../shared/font-family";
 import { WORD_GAP_EM } from "../../../shared/column";
 import { MAX_FRAGMENTS, MAX_LINES, type Box, type TextObject } from "../../../shared/contracts";
 
@@ -16,8 +17,23 @@ const baseline = (item: TextObject) => item.style?.baseline ?? item.y + item.hei
 function compatible(a: TextObject, b: TextObject) {
   const x = a.style;
   const y = b.style;
-  return x?.horizontal && y?.horizontal && x.family === y.family && x.bold === y.bold &&
+  if (!x?.horizontal || !y?.horizontal) return false;
+  const sameFamily = x.family === y.family || (windowsFamily(x.family) ?? x.family) === (windowsFamily(y.family) ?? y.family);
+  return sameFamily && x.bold === y.bold &&
     x.italic === y.italic && x.color === y.color && Math.abs(x.size - y.size) <= x.size * SIZE_EPSILON;
+}
+
+const LEADING_PRECISION = 1000;
+export function sourceLeading(items: readonly TextObject[], first: TextObject, aspect: number) {
+  const size = em(first);
+  let nearest = Infinity;
+  for (const other of items) {
+    if (other === first || Math.abs(other.x - first.x) * aspect > size * LEFT_INDENT) continue;
+    const distance = Math.abs(baseline(other) - baseline(first)) / size;
+    if (distance < 1 || distance > MAX_LEADING || distance >= nearest) continue;
+    if (compatible(first, other)) nearest = distance;
+  }
+  if (Number.isFinite(nearest)) return Math.round(nearest * LEADING_PRECISION) / LEADING_PRECISION;
 }
 
 function linesFor(items: readonly TextObject[], seed: TextObject, aspect: number) {

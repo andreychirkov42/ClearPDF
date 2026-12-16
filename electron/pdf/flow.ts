@@ -1,6 +1,6 @@
 import type { Box, FlowMove, FlowPreview, TextEdit, TextFormat, TextObject } from "../../shared/contracts.js";
 import type { PdfiumApi } from "./bindings.js";
-import { bounds, createLine, loadTypeface, outsidePage, overlapArea, placement, project } from "./format.js";
+import { bounds, createLine, lineFont, outsidePage, overlapArea, placement, project } from "./format.js";
 import { paginate, type Layout, type Sheet } from "./flow-layout.js";
 import { fontError, matchesText, overflowError } from "./preview.js";
 import { listText, withPage } from "./text.js";
@@ -18,7 +18,7 @@ interface Context {
   format: TextFormat;
   sheets: Map<number, NativeSheet>;
   first: TextObject;
-  font: unknown;
+  font?: ReturnType<typeof lineFont>;
 }
 interface Entry {
   text: string;
@@ -146,7 +146,7 @@ function prepareRows(ctx: Context, layout: Layout, owned: Set<unknown>) {
   for (const row of layout.rows) {
     if (row.line) {
       const anchor = placement(block, { ...first, style: { ...first.style!, baseline: row.baseline } });
-      const created = createLine(block, font, anchor, 0, row.line);
+      const created = createLine(block, font!, anchor, 0, row.line);
       owned.add(created.object);
       entries.push({ ...created, index: first.index, text: row.line });
     }
@@ -243,13 +243,13 @@ export function reflow(api: PdfiumApi, document: unknown, edit: TextEdit) {
   if (!page) throw new Error("Не удалось открыть страницу для правки.");
   const sheets = new Map<number, NativeSheet>();
   const owned = new Set<unknown>();
-  let font: unknown;
+  let font: ReturnType<typeof lineFont> | undefined;
   try {
     const initial = readSheet(api, page, edit.pageIndex);
     sheets.set(edit.pageIndex, initial);
     const first = initial.items.find(item => item.index === edit.index);
     if (!first) throw new Error("Не найден исходный текст.");
-    font = edit.text.trim() ? loadTypeface(api, document, format) : null;
+    if (edit.text.trim()) font = lineFont({ ...initial, api, document, format }, first, edit.text);
     const ctx = { api, document, format, font, first, sheets };
     const layouts = paginate(initial, format, edit.text, (index, create) => loadNext(ctx, initial, index, create));
     const entries = layouts.map(layout => prepareRows(ctx, layout, owned));
@@ -260,7 +260,7 @@ export function reflow(api: PdfiumApi, document: unknown, edit: TextEdit) {
     return { expected: { count: count + flow.addedPages, pages }, flow };
   } finally {
     for (const object of owned) api.destroyObject(object);
-    if (font) api.closeFont(font);
+    if (font?.isOwned) api.closeFont(font.handle);
     if (!sheets.size) api.closePage(page);
     for (const sheet of sheets.values()) api.closePage(sheet.page);
   }

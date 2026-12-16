@@ -22,6 +22,7 @@ function styleBindings(library: import("koffi").LibraryHandle) {
   return {
     pageRotation: library.func("int FPDFPage_GetRotation(void *page)"),
     textFont: library.func("void *FPDFTextObj_GetFont(void *object)"),
+    familyName: library.func("size_t FPDFFont_GetFamilyName(void *font, void *buffer, size_t length)"),
     baseName: library.func("size_t FPDFFont_GetBaseFontName(void *font, void *buffer, size_t length)"),
     fontWeight: library.func("int FPDFFont_GetWeight(void *font)"),
     fontAngle: library.func("int FPDFFont_GetItalicAngle(void *font, _Out_ int *angle)"),

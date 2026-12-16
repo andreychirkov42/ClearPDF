@@ -1,3 +1,4 @@
+import { sourceFont, type LineFont } from "./font-source.js";
 import { fontError, overflowError } from "./preview.js";
 import { readFileSync } from "node:fs";
 import type { Box, TextFormat, TextObject, TextStyle } from "../../shared/contracts.js";
@@ -50,10 +51,15 @@ function readFace(api: PdfiumApi, object: unknown) {
   if (!font) return undefined;
   const bytes = Buffer.alloc(MAX_FONT_NAME_BYTES);
   const length = api.baseName(font, bytes, bytes.length);
-  const name = length > 1 && length <= bytes.length
-    ? bytes.toString("utf8", 0, length - 1).replace(/^[A-Z]{6}\+/, "") : "";
+  const raw = length > 1 && length <= bytes.length ? bytes.toString("utf8", 0, length - 1) : "";
+  const subset = raw.match(/^[A-Z]{6}\+/)?.[0];
+  const name = raw.slice(subset?.length ?? 0);
+  const familySize = api.familyName(font, bytes, bytes.length);
+  const family = familySize > 1 && familySize <= bytes.length
+    ? bytes.toString("utf8", 0, familySize - 1).replace(/^[A-Z]{6}\+/, "") : "";
   const angle = [0];
   return {
+    subset, displayFamily: family || undefined,
     family: name.replace(/[-,](?:Bold|Italic|Oblique|Regular).*$/i, ""),
     bold: api.fontWeight(font) >= BOLD_WEIGHT || /bold|heavy|black/i.test(name),
     italic: /italic|oblique/i.test(name) || (!!api.fontAngle(font, angle) && angle[0] !== 0),
@@ -94,6 +100,15 @@ export function loadTypeface(api: PdfiumApi, document: unknown, face: Typeface) 
   return font;
 }
 
+// A font returned by GetFont belongs to the source object. Keep it alive until
+// the last new line has acquired its own reference, and never close it here.
+export function lineFont(block: Block, first: TextObject | undefined, text: string): LineFont {
+  const { api, page, document, format, items } = block;
+  if (!format.preserveFont) return { handle: loadTypeface(api, document, format), isOwned: true };
+  if (!first) throw fontError();
+  return sourceFont(api, document, page, first, items, text, format);
+}
+
 interface Block {
   readonly api: PdfiumApi;
   readonly page: unknown;
@@ -104,7 +119,8 @@ interface Block {
 }
 
 export function placement({ api, page, format }: Block, first?: TextObject) {
-  const x = first?.x ?? format.origin!.x;
+  const originX = format.preserveFont ? first?.style?.originX : undefined;
+  const x = originX ?? first?.x ?? format.origin!.x;
   const y = first?.style?.baseline ?? format.origin!.y + format.size / api.getPageHeight(page);
   const px = [0], py = [0];
   if (!api.unproject(page, 0, 0, GRID, GRID, 0, Math.round(x * GRID), Math.round(y * GRID), px, py)) {
@@ -119,7 +135,7 @@ function positionLine(block: Block, object: unknown, anchor: ReturnType<typeof p
   const { api, page, format } = block;
   const left = [0], right = [0];
   if (!api.getBounds(object, left, [0], right, [0])) throw new Error("Не удалось измерить строку.");
-  const start = hasIndent ? 0 : left[0];
+  const start = hasIndent || (format.preserveFont && format.align === "left") ? 0 : left[0];
   const offset = (anchor.width - (right[0] - start)) * { left: 0, center: 0.5, right: 1 }[format.align];
   const x = anchor.x + offset - start;
   const y = anchor.baseline - row * format.size * format.lineHeight;
@@ -128,16 +144,17 @@ function positionLine(block: Block, object: unknown, anchor: ReturnType<typeof p
   return bounds(api, page, object);
 }
 
-export function createLine(block: Block, font: unknown, anchor: ReturnType<typeof placement>, row: number, line: string) {
+export function createLine(block: Block, font: LineFont, anchor: ReturnType<typeof placement>, row: number, line: string) {
   const { api, document, format } = block;
-  const object = api.newText(document, font, format.size);
+  const object = api.newText(document, font.handle, format.size);
   if (!object) throw new Error("Не удалось создать строку.");
   try {
     const color = Buffer.from(format.color.slice(1), "hex");
     if (!api.setFillColor(object, color[0], color[1], color[2], OPAQUE)) {
       throw new Error("Не удалось задать цвет строки.");
     }
-    if (!api.setText(object, Buffer.from(line + "\0", "utf16le"))) throw fontError();
+    const encoded = font.useNbsp ? line.replaceAll(" ", "\u00a0") : line;
+    if (!api.setText(object, Buffer.from(encoded + "\0", "utf16le"))) throw fontError();
     const box = positionLine(block, object, anchor, row, line.startsWith(" "));
     return { object, box };
   } catch (error) {
@@ -147,10 +164,10 @@ export function createLine(block: Block, font: unknown, anchor: ReturnType<typeo
 }
 
 function addLines(block: Block, first: TextObject | undefined, index: number, lines: string[], others: TextObject[]) {
-  const { api, page, document, format } = block;
+  const { api, page, format } = block;
   const anchor = placement(block, first);
   const gap = CLEARANCE_EM * format.size / api.getPageHeight(page);
-  const font = loadTypeface(api, document, format);
+  const font = lineFont(block, first, lines.join("\n"));
   const added: Box[] = [];
   try {
     for (const [row, line] of lines.entries()) {
@@ -169,7 +186,7 @@ function addLines(block: Block, first: TextObject | undefined, index: number, li
       added.push(box);
     }
   } finally {
-    api.closeFont(font);
+    if (font.isOwned) api.closeFont(font.handle);
   }
 }
 
@@ -185,15 +202,14 @@ export function formatBlock(block: Block, text: string) {
   }
   const first = originals.find(item => item.index === format.indices[0]);
   const anchorIndex = first?.index ?? api.countObjects(page);
-  const insertAt = anchorIndex - originals.filter(item => item.index < anchorIndex).length;
   const others = items.filter(item => !selected.has(item.index));
   const lines = text.split("\n").map(line => line.trimEnd());
-  for (const item of [...originals].reverse()) {
-    const object = api.objectAt(page, item.index);
+  const removed = originals.map(item => api.objectAt(page, item.index));
+  if (lines.some(Boolean)) addLines(block, first, anchorIndex, lines, others);
+  for (const object of removed) {
     if (!object || !api.removeObject(page, object)) throw new Error("Не удалось убрать исходную строку.");
     api.destroyObject(object);
   }
-  if (lines.some(Boolean)) addLines(block, first, insertAt, lines, others);
   if (!api.generate(page)) throw new Error("Не удалось обновить страницу.");
   const before = others.filter(item => item.index < anchorIndex);
   return [...before.map(item => item.text), ...lines.filter(Boolean), ...others.slice(before.length).map(item => item.text)];

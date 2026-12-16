@@ -87,7 +87,7 @@
   background-position: right 8px center; background-repeat: no-repeat; background-size: 11px;
 }
 .font-tools select[aria-label="Область правки"] { width: 107px; }
-.font-tools select[aria-label="Шрифт"] { width: 154px; }
+.font-tools select[aria-label="Шрифт"] { width: clamp(154px, 17vw, 198px); }
 .font-tools select[aria-label="Межстрочный интервал"] { width: 78px; }
 .point-size { position: relative; }
 .font-tools .point-size input { width: 70px; padding-right: 23px; }

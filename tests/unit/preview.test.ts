@@ -4,8 +4,17 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createTestPdf } from "../fixtures/document";
 import { PdfDocument } from "../../electron/pdf/document";
+import { matchesText } from "../../electron/pdf/preview";
 import type { PdfiumApi } from "../../electron/pdf/bindings";
 import type { TextFormat } from "../../shared/contracts";
+
+it("accepts PDF space aliases, but still rejects missing letters and merged words", () => {
+  const box = { index: 0, x: 0, y: 0, width: 1, height: 1 };
+  const actual = [{ ...box, text: "рынка\u00a0ещё" }];
+  expect(matchesText(actual, ["рынка ещё"])).toBe(true);
+  expect(matchesText(actual, ["рынкаещё"])).toBe(false);
+  expect(matchesText(actual, ["рынка еще"])).toBe(false);
+});
 
 const folder = mkdtempSync(join(tmpdir(), "clearpdf-preview-"));
 const source = join(folder, "Черновик.pdf");
